@@ -43,6 +43,9 @@ import SwiftUI
 
     private var base: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Anki2") }
     /// The profile with the most recently modified collection.
+    var collectionPath: String? { collection?.path }
+    /// Called after each refresh with the new numbers (the streak reminder watches these).
+    var onStats: ((Stats) -> Void)?
     private var collection: URL? {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return nil }
         return names.map { base.appendingPathComponent($0).appendingPathComponent("collection.anki2") }
@@ -97,7 +100,7 @@ import SwiftUI
             let result = AnkiService.read(path: path)
             await MainActor.run { [weak self] in
                 self?.loading = false
-                if let result { self?.stats = result }
+                if let result { self?.stats = result; self?.onStats?(result) }
             }
         }
     }
@@ -430,6 +433,13 @@ import SwiftUI
         var id = UUID()
         var link: String
         var label: String
+        /// Put away with the X: out of the tabs, Home and the hover glance, but kept (with its last
+        /// readings) so Med School Wrapped still counts it and it can come back.
+        var hidden: Bool?
+        /// Waits its turn: stays out of sight until this tracker's exam has passed, then takes over.
+        var after: UUID?
+        /// Used when the sheet's own exam date is blank.
+        var examDate: Date?
     }
     /// One reading: a row with a Status checkbox and a chapter title.
     struct Item: Identifiable, Equatable {
@@ -448,6 +458,7 @@ import SwiftUI
         var title = ""
         var items: [Item] = []
         var examDate: Date?
+        var examDateFromSheet = false
         var preview: [[String]] = []
         var fetchedAt = Date()
         /// Set when the latest refresh or update failed and older data is shown.
@@ -463,6 +474,8 @@ import SwiftUI
         var daysLeft: Int? {
             examDate.map { max(0, Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: Date()), to: Calendar.current.startOfDay(for: $0)).day ?? 0) }
         }
+        /// The exam was on an earlier day (daysLeft stops at 0, so it can't tell).
+        var examPassed: Bool { examDate.map { $0 < Calendar.current.startOfDay(for: Date()) } ?? false }
         var pending: [Item] { items.filter { !$0.done } }
         var fractionDone: Double { 1 - fractionLeft }
         var pagesDone: Int { pagesTotal - pagesLeft }
@@ -484,11 +497,13 @@ import SwiftUI
     private struct DayStart: Codable { var day: String; var pagesDone: Int; var pagesLeft: Int; var daysLeft: Int; var celebrated = false }
 
     @Published private(set) var trackers: [Tracker] = []
-    @Published private(set) var states: [UUID: State] = [:] { didSet { noteDayStarts() } }
+    @Published private(set) var states: [UUID: State] = [:] { didSet { noteDayStarts(); advanceQueue() } }
     private var dayStarts: [UUID: DayStart] = [:]
     private let dayStartsKey = "readingDayStarts"
     /// Called once a day per tracker when the day's reading goal is reached.
     var onGoalMet: ((Summary, DailyGoal) -> Void)?
+    /// Every reading on a tracker is checked off (reported on each refresh).
+    var onAllRead: ((Summary) -> Void)?
     /// Pages read today across trackers, reported as trackers refresh.
     var onPagesToday: ((Int) -> Void)?
     @Published private(set) var bridgeURL: String?
@@ -504,7 +519,7 @@ import SwiftUI
         for tracker in trackers {
             if let (data, date) = TrackerCache.load(for: tracker.id), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 var summary = Self.summarize(values: object["values"] as? [[String]] ?? [], raw: object["raw"] as? [[Any]] ?? [])
-                summary.title = object["title"] as? String ?? tracker.label
+                Self.finish(&summary, object, tracker)
                 summary.fetchedAt = date
                 states[tracker.id] = .loaded(summary)
             }
@@ -541,6 +556,8 @@ import SwiftUI
                 changed = true
                 onGoalMet?(summary, goal)
             }
+            // Finished today (not a tracker that was already done when it was added).
+            if let start = dayStarts[tracker.id], start.day == today, start.pagesLeft > 0, summary.pending.isEmpty { onAllRead?(summary) }
         }
         if changed, let data = try? JSONEncoder().encode(dayStarts) { UserDefaults.standard.set(data, forKey: dayStartsKey) }
         let pages = trackers.reduce(0) { total, tracker in
@@ -558,7 +575,55 @@ import SwiftUI
             UserDefaults.standard.set(Date(), forKey: "shownTrackerAt")
         }
     }
-    var picked: Tracker? { trackers.first { $0.id.uuidString == pickedID } }
+    var picked: Tracker? { shownTrackers.first { $0.id.uuidString == pickedID } }
+    var shownTrackers: [Tracker] { trackers.filter { $0.hidden != true && $0.after == nil } }
+    /// Next in line, with the tracker each one follows.
+    var queuedTrackers: [Tracker] { trackers.filter { $0.hidden != true && $0.after != nil } }
+    /// The day after an exam, the tracker waiting on it takes its place and the finished one is put away.
+    private func advanceQueue() {
+        guard !demo else { return }
+        for index in trackers.indices {
+            guard let before = trackers[index].after else { continue }
+            let previous = trackers.firstIndex { $0.id == before }
+            if let previous {
+                guard case .loaded(let summary) = states[before], summary.examPassed else { continue }
+                trackers[previous].hidden = true
+            }
+            trackers[index].after = nil
+            save()
+            if previous == nil || pickedID.isEmpty || pickedID == before.uuidString { pickedID = trackers[index].id.uuidString }
+            refresh(trackers[index])
+        }
+    }
+    /// Lines a tracker up behind another, or (nil) brings it up now.
+    func queue(_ tracker: Tracker, after other: Tracker?) {
+        guard let index = trackers.firstIndex(where: { $0.id == tracker.id }) else { return }
+        trackers[index].after = other?.id
+        save()
+        if other != nil { if pickedID == tracker.id.uuidString { pickedID = other!.id.uuidString } }
+        else { pickedID = tracker.id.uuidString; refresh(trackers[index]) }
+    }
+    /// For a sheet with no exam date filled in.
+    func setExamDate(_ date: Date?, for tracker: Tracker) {
+        guard let index = trackers.firstIndex(where: { $0.id == tracker.id }) else { return }
+        trackers[index].examDate = date.map { Calendar.current.startOfDay(for: $0).addingTimeInterval(12 * 3600) }   // Noon, so it stays that day in any US time zone.
+        save()
+        if case .loaded(var summary) = states[tracker.id], summary.examDateFromSheet != true { summary.examDate = trackers[index].examDate; states[tracker.id] = .loaded(summary) }
+    }
+    var hiddenTrackers: [Tracker] { trackers.filter { $0.hidden == true } }
+    /// Done with: every reading checked off, or the exam has passed.
+    func isComplete(_ tracker: Tracker) -> Bool {
+        guard case .loaded(let summary) = states[tracker.id] else { return false }
+        if summary.examPassed { return true }
+        return !summary.items.isEmpty && summary.pending.isEmpty
+    }
+    func setHidden(_ hidden: Bool, _ tracker: Tracker) {
+        guard let index = trackers.firstIndex(where: { $0.id == tracker.id }) else { return }
+        trackers[index].hidden = hidden ? true : nil
+        save()
+        if hidden { if pickedID == tracker.id.uuidString { pickedID = "" } }
+        else { pickedID = tracker.id.uuidString; refresh(trackers[index]) }
+    }
     /// A pick lapses once its exam has passed since you picked it; picking a past
     /// tracker on purpose (to look back) keeps it.
     func pickLapsed(_ summary: Summary) -> Bool {
@@ -574,7 +639,7 @@ import SwiftUI
     var primaryTracker: (tracker: Tracker, summary: Summary)? {
         if let picked, case .loaded(let summary) = states[picked.id], !pickLapsed(summary) { return (picked, summary) }
         let today = Calendar.current.startOfDay(for: Date())
-        let loaded = trackers.compactMap { tracker -> (tracker: Tracker, summary: Summary)? in
+        let loaded = shownTrackers.compactMap { tracker -> (tracker: Tracker, summary: Summary)? in
             if case .loaded(let summary) = states[tracker.id] { return (tracker, summary) }
             return nil
         }
@@ -608,13 +673,34 @@ import SwiftUI
     // MARK: Trackers
 
     func add(link: String, label: String) -> Bool {
-        guard Self.sheetID(in: link) != nil else { return false }
+        guard let sheet = Self.sheetID(in: link) else { return false }
+        // Adding one that was put away brings it back instead of making a copy.
+        if let old = hiddenTrackers.first(where: { Self.sheetID(in: $0.link) == sheet && Self.gid(in: $0.link) == Self.gid(in: link) }) { setHidden(false, old); return true }
         let tracker = Tracker(link: link.trimmingCharacters(in: .whitespacesAndNewlines), label: label.trimmingCharacters(in: .whitespaces).isEmpty ? "PBL tracker" : label)
         trackers.insert(tracker, at: 0); save(); refresh(tracker)
+        pickedID = tracker.id.uuidString
         return true
     }
     func remove(_ tracker: Tracker) { trackers.removeAll { $0.id == tracker.id }; states[tracker.id] = nil; save() }
-    func refreshAll() { trackers.forEach(refresh) }
+    func refreshAll() { shownTrackers.forEach(refresh) }
+    private var refreshTimer: Timer?
+    /// Readings checked off in the sheet itself (or on a phone) show up on their own: at launch,
+    /// every 15 minutes, and when Study opens after a few minutes away.
+    func startRefreshing() {
+        guard refreshTimer == nil else { return }
+        refreshIfOld(0)
+        let timer = Timer(timeInterval: 900, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.advanceQueue(); self?.refreshIfOld(0) } }
+        timer.tolerance = 120
+        RunLoop.main.add(timer, forMode: .common)
+        refreshTimer = timer
+    }
+    func refreshIfOld(_ age: TimeInterval) {
+        guard connected else { return }
+        for tracker in shownTrackers where !refreshing.contains(tracker.id) {
+            if case .loaded(let summary) = states[tracker.id], Date().timeIntervalSince(summary.fetchedAt) < age { continue }
+            refresh(tracker)
+        }
+    }
     func open(_ tracker: Tracker) { if let url = URL(string: tracker.link) { NSWorkspace.shared.open(url) } }
     private func save() { UserDefaults.standard.set(try? JSONEncoder().encode(trackers), forKey: key) }
 
@@ -684,12 +770,21 @@ import SwiftUI
                 return
             }
             var summary = Self.summarize(values: object["values"] as? [[String]] ?? [], raw: object["raw"] as? [[Any]] ?? [])
-            summary.title = object["title"] as? String ?? tracker.label
+            Self.finish(&summary, object, trackers.first { $0.id == tracker.id } ?? tracker)
             states[tracker.id] = .loaded(summary)
             TrackerCache.save(data, for: tracker.id)
             return
         }
         show(tracker, problem: lastProblem, restoring: previous)
+    }
+    /// The name and exam date. A planner with a tab per exam is named after the tab too, and a
+    /// blank date in the sheet falls back to the one set here.
+    private static func finish(_ summary: inout Summary, _ object: [String: Any], _ tracker: Tracker) {
+        let exam = #"Exam\s*\d+"#, options: String.CompareOptions = [.regularExpression, .caseInsensitive]
+        summary.title = object["title"] as? String ?? tracker.label
+        if summary.title.range(of: exam, options: options) == nil, let tab = object["tab"] as? String, let found = tab.range(of: exam, options: options) { summary.title += " · " + tab[found] }
+        summary.examDateFromSheet = summary.examDate != nil
+        if summary.examDate == nil { summary.examDate = tracker.examDate }
     }
     /// Keeps showing the last good data with a note, rather than replacing it with an error.
     private func show(_ tracker: Tracker, problem: String, restoring previous: Summary?) {
@@ -719,7 +814,7 @@ import SwiftUI
         func bool(_ r: Int, _ c: Int) -> Bool? { r < raw.count && c < raw[r].count ? raw[r][c] as? Bool : nil }
         func date(_ r: Int, _ c: Int) -> Date? {
             guard r < raw.count, c < raw[r].count, let value = raw[r][c] as? String else { return nil }
-            return ISO8601DateFormatter.fractional.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+            return (ISO8601DateFormatter.fractional.date(from: value) ?? ISO8601DateFormatter().date(from: value)).map(SheetDate.day)
         }
         let width = values.map(\.count).max() ?? 0
 
@@ -750,7 +845,8 @@ import SwiftUI
             let filled = (0..<width).filter { !text(r, $0).isEmpty }
             guard filled.count == 1, !(0..<width).contains(where: { bool(r, $0) != nil }) else { return nil }
             // Title-case, but keep short acronyms like PBL and OMM.
-            return text(r, filled[0]).split(separator: " ").map { $0.count <= 3 ? String($0) : $0.capitalized }.joined(separator: " ")
+            // A note after a dash ("GROUP-ASSIGNED READINGS — add chapters…") isn't part of the name.
+            return (text(r, filled[0]).components(separatedBy: " — ").first ?? "").split(separator: " ").map { $0.count <= 3 ? String($0) : $0.capitalized }.joined(separator: " ")
         }
         var section: String? = header.flatMap { h in h > 0 ? sectionName(h - 1) : nil }
         let start = (header ?? -1) + 1

@@ -42,7 +42,8 @@ private func recordLifecycle(_ raw: [String: Any]) {
 
     let kind: AgentEvent.Kind?
     switch hook {
-    case "SessionStart": kind = .started
+    // Compacting a long conversation "starts" the session again mid-turn; it's still the same turn.
+    case "SessionStart": kind = raw["source"] as? String == "compact" ? nil : .started
     case "UserPromptSubmit", "PreToolUse", "PostToolUse": kind = .working
     case "PermissionRequest": kind = .attention
     case "Notification": kind = raw["notification_type"] as? String == "permission_prompt" ? .attention : nil

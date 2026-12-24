@@ -16,6 +16,7 @@ with tempfile.TemporaryDirectory(prefix='attending-test-') as directory:
         return subprocess.run([str(bridge)], input=json.dumps(data), text=True, capture_output=True, env=env, check=True)
     assert send('SessionStart').stdout == ''
     assert send('Notification', notification_type='unrelated').stdout == ''
+    send('SessionStart', source='compact')   # Mid-turn compaction isn't a new session.
     send('PermissionRequest', tool_input={'command': 'DO_NOT_PERSIST_SECRET'})
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         list(pool.map(lambda i: send('UserPromptSubmit', session=f'session-{i}'), range(20)))

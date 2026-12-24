@@ -127,11 +127,10 @@ struct MicIndicator: View {
             }
             .buttonStyle(.plain)
             .help(zoom == .muted ? "Unmute in Zoom" : "Mute in Zoom")
-        } else if meeting.micInUse {
-            Image(systemName: "mic.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.attention)
-                .help("An app is using the microphone")
+        } else {
+            RecordingDot(meeting: meeting)
         }
-        if meeting.cameraInUse {
+        if meeting.zoom != nil, meeting.cameraInUse {
             Image(systemName: "video.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.done)
                 .help("An app is using the camera")
         }
@@ -165,7 +164,7 @@ struct StudyView: View {
                 WeekCard(model: model, activity: model.activity)
             }
         }.scrollIndicators(.never)
-        .onAppear { anki.refresh(); sheets.scanDrive(); if sheets.trackers.contains(where: { sheets.states[$0.id] == nil }) { sheets.refreshAll() } }
+        .onAppear { anki.refresh(); sheets.scanDrive(); sheets.refreshIfOld(180) }
     }
 }
 
@@ -255,13 +254,17 @@ struct AnkiCard: View {
                     if anki.installed { PillButton(title: "Study now", symbol: "play.fill", tint: Theme.done, prominent: true) { anki.openAnki() } }
                 }
                 if let stats = anki.stats {
-                    HStack(alignment: .firstTextBaseline, spacing: 16) {
-                        metric("\(stats.dueReviews)", "due", Theme.working)
-                        metric("\(stats.learning)", "learning", Theme.attention)
-                        if let new = anki.newCards { metric("\(new)", "new", Theme.secondary) }
-                        metric("\(stats.reviewedToday)", "done today", Theme.done)
-                        metric("\(stats.minutesToday)m", "today", Theme.secondary)
+                    // One number that matters (what's due now), the rest as a quiet line.
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        let due = stats.dueReviews + stats.learning
+                        Text("\(due)").font(.system(size: 34, weight: .semibold, design: .rounded)).monospacedDigit().contentTransition(.numericText(value: Double(due))).animation(.island, value: due)
+                            .foregroundStyle(due == 0 ? Theme.done : Theme.working)
+                        Text(due == 0 ? "all caught up" : "due now").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.secondary)
+                        Spacer(minLength: 0)
                     }
+                    Text([stats.learning > 0 ? "\(stats.learning) learning" : nil, anki.newCards.map { "\($0.formatted()) new" },
+                          "\(stats.reviewedToday) done today", stats.minutesToday > 0 ? "\(stats.minutesToday)m" : nil].compactMap { $0 }.joined(separator: " · "))
+                        .font(.system(size: 11)).foregroundStyle(Theme.tertiary).padding(.top, -6)
                     HStack(alignment: .bottom, spacing: 12) {
                         WeekBars(values: stats.week)
                         VStack(alignment: .leading, spacing: 2) {
@@ -296,12 +299,6 @@ struct AnkiCard: View {
                         .font(.system(size: 12)).foregroundStyle(Theme.tertiary)
                 }
             }
-        }
-    }
-    private func metric(_ value: String, _ label: String, _ tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(value).font(.system(size: 22, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(tint)
-            Text(label).font(.system(size: 10)).foregroundStyle(Theme.tertiary)
         }
     }
 }
@@ -339,26 +336,24 @@ struct TrackersCard: View {
         Card(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
-                    SectionLabel(text: sheets.trackers.count > 1 ? "PBL tracker" : "PBL trackers")
-                    if sheets.trackers.count > 1 && !adding {
-                        ForEach(sheets.trackers) { tracker in
-                            let selected = tracker.id == shown?.id
-                            Button { withAnimation(.easeOut(duration: 0.15)) { sheets.pickedID = tracker.id.uuidString } } label: {
-                                Text(name(tracker)).font(.system(size: 11, weight: .semibold)).lineLimit(1)
-                                    .foregroundStyle(selected ? Theme.primary : Theme.tertiary)
-                                    .padding(.horizontal, 9).frame(height: 20)
-                                    .background(Capsule().fill(selected ? Theme.raised : .clear))
-                            }.buttonStyle(.plain)
+                    let trackers = sheets.shownTrackers
+                    SectionLabel(text: trackers.count > 1 ? "PBL tracker" : "PBL trackers")
+                    if !adding, trackers.count > 1 || trackers.contains(where: sheets.isComplete) {
+                        ForEach(trackers) { tracker in
+                            TrackerChip(name: name(tracker), selected: tracker.id == shown?.id, complete: sheets.isComplete(tracker)) {
+                                withAnimation(.island) { sheets.pickedID = tracker.id.uuidString }
+                            } hide: { withAnimation(.island) { sheets.setHidden(true, tracker) } }
+                            .rowTransition()
                         }
                     }
                     Spacer()
                     if sheets.connected {
-                        if !sheets.trackers.isEmpty { IconButton(symbol: "arrow.clockwise", help: "Refresh", size: 20) { sheets.refreshAll() } }
+                        if !sheets.shownTrackers.isEmpty { IconButton(symbol: "arrow.clockwise", help: "Refresh", size: 20) { sheets.refreshAll() } }
                         IconButton(symbol: adding ? "xmark" : "plus", help: adding ? "Cancel" : "Add tracker", size: 20) { adding.toggle() }
                     }
                 }
                 if !sheets.connected { setup } else {
-                    if adding || sheets.trackers.isEmpty { addTracker }
+                    if adding || sheets.shownTrackers.isEmpty { addTracker }
                     if let shown { TrackerRow(sheets: sheets, tracker: shown).id(shown.id) }
                 }
             }
@@ -371,13 +366,12 @@ struct TrackersCard: View {
             guard case .loaded(let summary) = sheets.states[picked.id] else { return picked }
             if !sheets.pickLapsed(summary) { return picked }
         }
-        return sheets.primaryTracker?.tracker ?? sheets.picked ?? sheets.trackers.first
+        return sheets.primaryTracker?.tracker ?? sheets.picked ?? sheets.shownTrackers.first
     }
     private func name(_ tracker: SheetTracker.Tracker) -> String {
         if case .loaded(let summary) = sheets.states[tracker.id], !summary.shortName.isEmpty { return summary.shortName }
         return tracker.label.isEmpty ? "Tracker" : tracker.label
     }
-    private func showNewest() { if let newest = sheets.trackers.last { sheets.pickedID = newest.id.uuidString } }
 
     /// One-time Apps Script setup: copy, deploy as a web app, paste the URL back.
     private var setup: some View {
@@ -417,15 +411,59 @@ struct TrackersCard: View {
                         Text(sheet.name).font(.system(size: 12)).lineLimit(1)
                         Text(sheet.modified, format: .relative(presentation: .named)).font(.system(size: 10)).foregroundStyle(Theme.tertiary)
                         Spacer()
-                        PillButton(title: "Add", symbol: "plus") { if sheets.add(link: sheet.link, label: sheet.name) { showNewest() }; adding = false }
+                        PillButton(title: "Add", symbol: "plus") { _ = sheets.add(link: sheet.link, label: sheet.name); adding = false }
                     }
                 }
             }
             HStack(spacing: 6) {
                 TextField("Or paste a Google Sheets link (open the tab you want first)", text: $link).textFieldStyle(.roundedBorder).font(.system(size: 11))
-                PillButton(title: "Add", symbol: "plus") { if sheets.add(link: link, label: "") { link = ""; adding = false; showNewest() } }
+                PillButton(title: "Add", symbol: "plus") { if sheets.add(link: link, label: "") { link = ""; adding = false } }
+            }
+            if !sheets.queuedTrackers.isEmpty {
+                HStack(spacing: 6) {
+                    Text("Up next").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.tertiary)
+                    ForEach(sheets.queuedTrackers) { tracker in
+                        PillButton(title: "\(name(tracker)) · after \(sheets.trackers.first { $0.id == tracker.after }.map(name) ?? "the exam")", symbol: "clock") { withAnimation(.island) { sheets.queue(tracker, after: nil); adding = false } }
+                            .help("Click to show \(name(tracker)) now")
+                    }
+                }
+            }
+            if !sheets.hiddenTrackers.isEmpty {
+                HStack(spacing: 6) {
+                    Text("Put away").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.tertiary)
+                    ForEach(sheets.hiddenTrackers.prefix(6)) { tracker in
+                        PillButton(title: name(tracker), symbol: "arrow.uturn.backward") { withAnimation(.island) { sheets.setHidden(false, tracker); adding = false } }
+                            .help("Bring \(name(tracker)) back")
+                    }
+                }
             }
         }
+    }
+}
+
+/// A tracker's tab. Once it's complete, an X puts it away.
+struct TrackerChip: View {
+    let name: String
+    let selected: Bool
+    let complete: Bool
+    let pick: () -> Void
+    let hide: () -> Void
+    @State private var overX = false
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(action: pick) { Text(name).font(.system(size: 11, weight: .semibold)).lineLimit(1).frame(height: 20).contentShape(Rectangle()) }.buttonStyle(PressStyle())
+            if complete {
+                Button(action: hide) {
+                    Image(systemName: "xmark").font(.system(size: 7.5, weight: .bold)).foregroundStyle(overX ? Theme.primary : Theme.tertiary)
+                        .frame(width: 14, height: 14).background(Circle().fill(overX ? Theme.raised : .clear)).contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle(scale: 0.8)).onHover { overX = $0 }
+                .help("Put \(name) away. Its pages still count in Wrapped; bring it back with +.").accessibilityLabel("Put \(name) away")
+            }
+        }
+        .foregroundStyle(selected ? Theme.primary : Theme.tertiary)
+        .padding(.leading, 9).padding(.trailing, complete ? 4 : 9)
+        .background(Capsule().fill(selected ? Theme.raised : .clear))
     }
 }
 
@@ -433,6 +471,8 @@ struct TrackerRow: View {
     @ObservedObject var sheets: SheetTracker
     let tracker: SheetTracker.Tracker
     @State private var showDone = false
+    @State private var pickingDate = false
+    @State private var date = Date()
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
@@ -464,18 +504,44 @@ struct TrackerRow: View {
                             Capsule().fill(Theme.done).frame(width: max(4, geo.size.width * summary.fractionDone))
                         }
                     }.frame(height: 6)
+                    if summary.examDate == nil || pickingDate { examDate }
                     readings(summary)
                 }
             }
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card))
-        .contextMenu { Button("Refresh") { sheets.refresh(tracker) }; Button("Remove tracker") { sheets.remove(tracker) } }
+        .contextMenu { Button("Refresh") { sheets.refresh(tracker) }; 
+            if case .loaded(let summary) = sheets.states[tracker.id], !summary.examDateFromSheet { Button("Set exam date…") { date = summary.examDate ?? Date(); pickingDate = true } }
+            let others = sheets.shownTrackers.filter { $0.id != tracker.id && !sheets.isComplete($0) }
+            if !others.isEmpty { Menu("Show after…") { ForEach(others) { other in Button(otherName(other)) { sheets.queue(tracker, after: other) } } } }
+            Button("Put away") { sheets.setHidden(true, tracker) }
+            Button("Remove tracker") { sheets.remove(tracker) } }
+    }
+
+    /// The sheet has no exam date: set one here for the countdown and daily goal.
+    private var examDate: some View {
+        HStack(spacing: 8) {
+            if pickingDate {
+                DatePicker("Exam date", selection: $date, displayedComponents: .date).font(.system(size: 11)).fixedSize()
+                PillButton(title: "Save", symbol: "checkmark", tint: Theme.done, prominent: true) { sheets.setExamDate(date, for: tracker); pickingDate = false }
+                PillButton(title: "Cancel", symbol: nil) { pickingDate = false }
+            } else {
+                PillButton(title: "Set the exam date", symbol: "calendar") { pickingDate = true }
+                Text("for a countdown and a daily goal").font(.system(size: 11)).foregroundStyle(Theme.tertiary)
+            }
+        }
+    }
+    private func otherName(_ other: SheetTracker.Tracker) -> String {
+        if case .loaded(let summary) = sheets.states[other.id] { return summary.shortName }
+        return other.label
     }
 
     private func stats(_ summary: SheetTracker.Summary) -> some View {
         HStack(alignment: .top, spacing: 18) {
-            if let days = summary.daysLeft {
+            if summary.examPassed, let exam = summary.examDate {
+                stat(exam.formatted(.dateTime.month(.abbreviated).day()), "exam done", Theme.primary)
+            } else if let days = summary.daysLeft {
                 stat(days == 0 ? "Today" : "\(days)", days == 1 ? "day to exam" : days == 0 ? "exam day" : "days to exam", days <= 7 ? Theme.attention : Theme.primary)
             }
             stat("\(Int((summary.fractionDone * 100).rounded()))%", "completed", Theme.done)
@@ -577,7 +643,7 @@ struct StudyTodayCard: View {
             Card(padding: 12) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
-                        SectionLabel(text: summary.daysLeft.map { "\(summary.shortName) · \($0 == 0 ? "exam day" : $0 == 1 ? "1 day" : "\($0) days")" } ?? summary.shortName)
+                        SectionLabel(text: summary.examPassed ? "\(summary.shortName) · done" : summary.daysLeft.map { "\(summary.shortName) · \($0 == 0 ? "exam day" : $0 == 1 ? "1 day" : "\($0) days")" } ?? summary.shortName)
                         Spacer()
                         Button("Tracker") { model.selectedTab = .study }.buttonStyle(.plain).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.tertiary)
                     }

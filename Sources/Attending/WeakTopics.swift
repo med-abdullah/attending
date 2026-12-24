@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Questions missed, by subject: tagged after a question block (or any time) and kept
-/// for 90 days on this Mac. The Study tab shows the week's three weakest subjects, and
+/// for about 13 months on this Mac. The Study tab shows the week's three weakest subjects, and
 /// Ask AI can quiz you on them.
 @MainActor final class WeakTopics: ObservableObject {
     struct Miss: Codable, Equatable {
@@ -24,7 +24,7 @@ import SwiftUI
             if let index = misses.firstIndex(where: { $0.day == day && $0.subject == subject }) { misses[index].count += count }
             else { misses.append(Miss(day: day, subject: subject, count: count)) }
         }
-        let cutoff = Self.dayKey(Calendar.current.date(byAdding: .day, value: -90, to: date) ?? date)
+        let cutoff = Self.dayKey(Calendar.current.date(byAdding: .day, value: -400, to: date) ?? date)
         misses.removeAll { $0.day < cutoff }
         save()
     }

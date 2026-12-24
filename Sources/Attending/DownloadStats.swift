@@ -4,7 +4,8 @@ import SwiftUI
 /// How many people have downloaded Attending, from the public GitHub Releases. Only the
 /// maker's own build (any bundle ID other than the public one) tracks this.
 ///
-/// New installs are the DMG downloads (the zip before there was a DMG). The in-app
+/// Mac installs are the DMG downloads (the zip before there was a DMG); Windows installs are
+/// the .exe and .msi installers attached to the same releases. The in-app
 /// updater fetches each release's .sig once per update, so .sig downloads after the first
 /// release count updates; the first release's are people who clicked the wrong file.
 @MainActor final class DownloadStats: ObservableObject {
@@ -12,7 +13,9 @@ import SwiftUI
         var id: String { tag }
         var tag: String
         var published: Date
-        var installs: Int
+        var mac: Int
+        var windows: Int
+        var installs: Int { mac + windows }
         var updates: Int
         var wrongFile: Int
     }
@@ -28,11 +31,17 @@ import SwiftUI
     static let milestones = [10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000]
     var enabled: Bool { Bundle.main.bundleIdentifier != Updater.publicBundleID }
     var installs: Int { releases.reduce(0) { $0 + $1.installs } }
+    var mac: Int { releases.reduce(0) { $0 + $1.mac } }
+    var windows: Int { releases.reduce(0) { $0 + $1.windows } }
     var updates: Int { releases.reduce(0) { $0 + $1.updates } }
-    var today: Int {
+    /// New downloads since the last day with a saved total: "today", unless the Mac was off yesterday.
+    var gained: (count: Int, since: String)? {
+        guard let last = history.filter({ $0.key < Self.dayKey(Date()) }).max(by: { $0.key < $1.key }), installs > last.value else { return nil }
         let yesterday = Self.dayKey(Calendar.current.date(byAdding: .day, value: -1, to: Date())!)
-        guard let before = history[yesterday] ?? history.filter({ $0.key < Self.dayKey(Date()) }).max(by: { $0.key < $1.key })?.value else { return 0 }
-        return max(0, installs - before)
+        if last.key == yesterday { return (installs - last.value, "today") }
+        let parse = DateFormatter(); parse.locale = Locale(identifier: "en_US_POSIX"); parse.dateFormat = "yyyy-MM-dd"
+        let day = parse.date(from: last.key)?.formatted(.dateTime.month(.abbreviated).day()) ?? last.key
+        return (installs - last.value, "since \(day)")
     }
     /// The last two weeks of totals, oldest first.
     var trend: [Double] {
@@ -73,10 +82,11 @@ import SwiftUI
             func count(_ suffix: String) -> Int {
                 assets.filter { ($0["name"] as? String)?.hasSuffix(suffix) == true }.reduce(0) { $0 + ($1["download_count"] as? Int ?? 0) }
             }
+            let windows = count(".exe") + count(".msi")
             let dmg = count(".dmg"), zip = count(".zip"), sig = count(".zip.sig")
             let hasDMG = assets.contains { ($0["name"] as? String)?.hasSuffix(".dmg") == true }
             return Release(tag: tag, published: (item["published_at"] as? String).flatMap(iso.date(from:)) ?? .distantPast,
-                           installs: hasDMG ? dmg : zip, updates: sig, wrongFile: 0)
+                           mac: hasDMG ? dmg : zip, windows: windows, updates: sig, wrongFile: 0)
         }.sorted { $0.published > $1.published }
         // The first release had nothing to update from: its .sig downloads were people.
         guard var first = parsed.last else { return parsed }
@@ -87,6 +97,11 @@ import SwiftUI
     /// Saves today's total and celebrates a newly passed milestone.
     private func record() {
         let total = installs
+        // Totals saved before Windows was counted: raise them once, so it isn't a jump "today".
+        if !UserDefaults.standard.bool(forKey: "downloadHistoryHasWindows") {
+            history = history.mapValues { $0 + windows }
+            UserDefaults.standard.set(true, forKey: "downloadHistoryHasWindows")
+        }
         history[Self.dayKey(Date())] = total
         let cutoff = Self.dayKey(Calendar.current.date(byAdding: .day, value: -90, to: Date())!)
         history = history.filter { $0.key >= cutoff }
@@ -111,8 +126,8 @@ struct DownloadsSection: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(stats.installs.formatted()).font(.system(size: 28, weight: .semibold, design: .rounded)).monospacedDigit()
             VStack(alignment: .leading, spacing: 1) {
-                Text("downloads").font(.system(size: 11)).foregroundStyle(Theme.secondary)
-                if stats.today > 0 { Text("+\(stats.today) today").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.done) }
+                Text("downloads · \(stats.mac.formatted()) Mac · \(stats.windows.formatted()) Windows").font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                if let gained = stats.gained { Text("+\(gained.count) \(gained.since)").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.done) }
             }
             Spacer()
             if stats.trend.count > 1 { Sparkline(values: stats.trend).frame(width: 90, height: 24) }
@@ -123,7 +138,8 @@ struct DownloadsSection: View {
                 Text(release.tag).font(.system(size: 12, weight: .semibold))
                 Text(release.published, format: .dateTime.month(.abbreviated).day()).font(.system(size: 11)).foregroundStyle(Theme.tertiary)
                 Spacer()
-                Text("\(release.installs) installs").font(.system(size: 11)).monospacedDigit()
+                Text("\(release.mac) Mac").font(.system(size: 11)).monospacedDigit()
+                if release.windows > 0 { Text("· \(release.windows) Windows").font(.system(size: 11)).monospacedDigit() }
                 if release.updates > 0 { Text("· \(release.updates) updates").font(.system(size: 11)).foregroundStyle(Theme.secondary).monospacedDigit() }
                 if release.wrongFile > 0 { Text("· \(release.wrongFile) took the .sig").font(.system(size: 11)).foregroundStyle(Theme.attention).monospacedDigit() }
             }
@@ -134,7 +150,7 @@ struct DownloadsSection: View {
             Spacer()
             Link("Releases on GitHub", destination: stats.pageURL).font(.system(size: 11))
         }
-        Text("Installs count DMG downloads (zip before there was a DMG). Updates are in-app updates. Only your own build shows this, and the notch drops down at 10, 25, 50, 100 and up.")
+        Text("Mac counts DMG downloads (zip before there was a DMG), Windows counts its installers. Updates are in-app updates on the Mac. Only your own build shows this, and the notch drops down at 10, 25, 50, 100 and up.")
             .font(.system(size: 11)).foregroundStyle(Theme.tertiary).fixedSize(horizontal: false, vertical: true)
     }
 }

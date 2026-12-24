@@ -370,7 +370,7 @@ final class NotchPanel: NSPanel {
         tabDwell = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(150))
             guard let self, !Task.isCancelled, dwellTab == hit, model.mode == .expanded else { return }
-            withAnimation(.easeOut(duration: 0.18)) { model.selectedTab = hit }
+            withAnimation(.island) { model.selectedTab = hit }
             dwellTab = nil
         }
     }
@@ -483,6 +483,8 @@ final class NotchPanel: NSPanel {
             menu.addItem(withTitle: model.prompter.running ? "Stop Teleprompter" : "Teleprompter", action: #selector(togglePrompter), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Setup Guide…", action: #selector(setupGuide), keyEquivalent: "").target = self
             menu.addItem(withTitle: "What's New…", action: #selector(showWhatsNew), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Med School Wrapped…", action: #selector(showWrapped), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Send Feedback…", action: #selector(sendFeedback), keyEquivalent: "").target = self
             let clean = menu.addItem(withTitle: "Clean Screen", action: #selector(toggleCleanScreen), keyEquivalent: "")
             clean.target = self; clean.state = model.cleanScreen.on ? .on : .off
             menu.addItem(.separator())
@@ -497,6 +499,8 @@ final class NotchPanel: NSPanel {
     @objc private func toggleCleanScreen() { model.cleanScreen.toggle() }
     @objc private func setupGuide() { model.onboarding.show(step: .setup) }
     @objc private func showWhatsNew() { model.whatsNew.show() }
+    @objc private func showWrapped() { model.showWrapped() }
+    @objc private func sendFeedback() { model.feedback.show() }
     @objc private func togglePrompter() {
         if model.prompter.running || model.prompter.words > 0 { model.prompter.toggle() } else { model.open(.prompter) }
     }

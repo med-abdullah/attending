@@ -15,7 +15,7 @@ public protocol AgentProvider: Sendable {
     func events() -> AsyncStream<AgentEvent>
 }
 public enum SessionStatus: String, Codable, Sendable { case idle, working, attention, completed, failed, stale
-    public var title: String { switch self { case .idle: "Ready"; case .working: "Working"; case .attention: "Needs attention"; case .completed: "Completed"; case .failed: "Error"; case .stale: "Disconnected" } }
+    public var title: String { switch self { case .idle: "Ready"; case .working: "Working"; case .attention: "Needs attention"; case .completed: "Completed"; case .failed: "Error"; case .stale: "Ended" } }
 }
 public struct Project: Codable, Identifiable, Sendable, Equatable {
     public var id: String { path }

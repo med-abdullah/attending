@@ -85,6 +85,12 @@ struct NotchAlert: Identifiable, Equatable {
     let stepAside = StepAside()
     let onboarding = Onboarding()
     let whatsNew = WhatsNew()
+    let wrappedWindow = WrappedWindow()
+    let feedback = FeedbackWindow()
+    let lyrics = LyricsService()
+    let ankiCard = AnkiDesktopCard()
+    /// Anki pinned to the desktop, under your windows like a widget.
+    @AppStorage("ankiDesktopCard") var ankiDesktopCard = false { didSet { ankiCard.update(show: ankiDesktopCard, anki: anki) } }
     let prompter = Prompter()
     let screenTime = ScreenTime()
     let block = QuestionBlock()
@@ -185,6 +191,8 @@ struct NotchAlert: Identifiable, Equatable {
     @AppStorage("liveActivities") var liveActivities = true
     @AppStorage("previewGlance") var previewGlance = true
     @AppStorage("salahEnabled") var salahEnabled = true
+    /// A nudge in the evening when today has no reviews yet and an Anki streak would break.
+    @AppStorage("streakReminder") var streakReminder = true
     @AppStorage("salahAlerts") var salahAlerts = true
     /// Height Home's content needs; every tab shares it so switching never resizes.
     @Published var homeHeight: CGFloat = 540
@@ -194,7 +202,7 @@ struct NotchAlert: Identifiable, Equatable {
     private var watcher: EventWatcher?
     private var saveTask: Task<Void, Never>?
     private var completionTask: Task<Void, Never>?
-    private var storageHealthy = true
+    var storageHealthy = true
     @Published var celebrating = false
     @Published var claudeApprovals: [ApprovalRequest] = []
     @Published var codexApprovals: [CodexTransportApproval] = []
@@ -205,6 +213,10 @@ struct NotchAlert: Identifiable, Equatable {
     @Published var codexBusy = false
     @Published var responseText: [String: String] = [:]
     private let liveEventsSince = Date()
+    /// Catches turns that ended without a hook (interrupted, or Claude quit).
+    private(set) lazy var claudeMonitor = ClaudeSessionMonitor { [weak self] session in Task { @MainActor in self?.claudeStopped(session) } }
+    var attentionTasks: [String: Task<Void, Never>] = [:]
+    var answeredApprovals: Set<UUID> = []
     private let codex = CodexTransport()
     private let approvalBroker = ApprovalBroker()
     private var adapterTasks: [Task<Void, Never>] = []
@@ -420,13 +432,17 @@ struct NotchAlert: Identifiable, Equatable {
             showHUD(HUDState(kind: .brightness, value: Double(next), symbol: next < 0.4 ? "sun.min.fill" : "sun.max.fill", tint: Theme.amber))
         }
         if hudEnabled { mediaKeys.start() }
+        sheets.startRefreshing()
+        anki.onStats = { [weak self] stats in self?.protectStreak(stats); self?.checkStreakMilestone(stats) }
         anki.start()
+        ankiCard.update(show: ankiDesktopCard, anki: anki)
         outlook.start()
         meeting.start()
         drives.onMount = { [weak self] volume in
             guard let self else { return }
             raise(NotchAlert(title: "\(volume.name) connected", subtitle: volume.available.map { "\(ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)) free" } ?? "External drive", symbol: "externaldrive.fill", color: Theme.working, target: .home, actionTitle: "Eject", action: { [weak self] in self?.drives.eject(volume) }), sound: "Tink")
         }
+        sheets.onAllRead = { [weak self] summary in self?.checkReadingsMilestone(summary) }
         sheets.onGoalMet = { [weak self] summary, goal in
             let days = summary.daysLeft ?? 0
             self?.raise(NotchAlert(title: "Today's reading is done", subtitle: "\(goal.done) pages for \(summary.shortName) · \(days == 1 ? "1 day" : "\(days) days") to go", symbol: "book.closed.fill", color: Theme.done, target: .study), sound: "Glass")
@@ -478,6 +494,7 @@ struct NotchAlert: Identifiable, Equatable {
         watcher.start()
         codexSessions = watcher
         for session in state.sessions.prefix(30) where session.provider == .claudeCode { lookUpClaudeTitle(session) }
+        resumeClaudeSessions()
     }
     /// Sessions saved before titles existed were named after their folder.
     private func renameFolderTitles() {
@@ -524,8 +541,9 @@ struct NotchAlert: Identifiable, Equatable {
             adapterTasks.append(Task { [weak self] in
                 guard let self else { return }
                 for await requests in approvalBroker.snapshots {
-                    let known = Set(claudeApprovals.map(\.id))
+                    let known = Set(claudeApprovals.map(\.id)), old = claudeApprovals
                     claudeApprovals = requests
+                    approvalsChanged(from: old, to: requests)
                     if let fresh = requests.first(where: { !known.contains($0.id) }) {
                         let session = state.sessions.first { $0.id == fresh.provider.rawValue + ":" + fresh.sessionID }?.title ?? SessionNaming.folderTitle(fresh.projectPath)
                         let (title, symbol) = switch fresh.toolName {
@@ -617,6 +635,7 @@ struct NotchAlert: Identifiable, Equatable {
         Task { do { try await codex.interrupt(in: thread, turn: turn) } catch { self.error = error.localizedDescription } }
     }
     func respondClaude(_ request: ApprovalRequest, decision: ApprovalDecision, answers: [String: String]? = nil) {
+        answeredApprovals.insert(request.id)
         Task {
             let accepted = await approvalBroker.respond(to: request.id, decision: decision, answers: answers)
             claudeApprovals.removeAll { $0.id == request.id }
@@ -637,6 +656,7 @@ struct NotchAlert: Identifiable, Equatable {
                 codexTurns.removeValue(forKey: event.sessionID)
             }
             let old = state
+            let wasWaiting = state.sessions.first { $0.id == event.provider.rawValue + ":" + event.sessionID }?.status == .attention
             state.apply(event, liveEventsSince: liveEventsSince)
             if event.provider == .claudeCode, event.timestamp >= liveEventsSince, let session = state.sessions.first(where: { $0.id == "claudeCode:" + event.sessionID }) {
                 lookUpClaudeTitle(session)
@@ -655,13 +675,15 @@ struct NotchAlert: Identifiable, Equatable {
                     alert.actionTitle = "Open"
                     alert.action = { [weak self] in self?.alert = nil; self?.setMode(.idle); CodexSessionWatcher.openApp() }
                     raise(alert, sound: "Ping", agent: true)
-                case .attention: raise(NotchAlert(title: "\(event.provider.title) needs you", subtitle: session.title, symbol: "exclamationmark.circle.fill", color: Theme.attention), sound: "Ping", agent: true)
+                // One alert per question: Claude reports the same prompt twice.
+                case .attention: if !wasWaiting { alertClaudeAttention(session) }
                 case .failed: raise(NotchAlert(title: "\(event.provider.title) hit an error", subtitle: session.title, symbol: "xmark.octagon.fill", color: Theme.failed), sound: "Basso", agent: true)
                 default: break
                 }
             }
         }
         updateWorkingAutomation()
+        watchClaudeSessions()
         persist()
     }
     /// Runs the user's Focus shortcuts as agents start and stop working.
@@ -1143,7 +1165,7 @@ struct NotchAlert: Identifiable, Equatable {
         if showsMedia && media.track?.playing == true { items.append(12) }
         if timer.isActive { items.append(36) }
         if !active.isEmpty { items.append(12) }
-        if meeting.micInUse { items.append(14) }
+        if meeting.micInUse { items.append(18) }
         if meeting.cameraInUse { items.append(14) }
         if liveActivities && !activities.running.isEmpty { items.append(14) }
         if block.running { items.append(34) }
@@ -1213,6 +1235,24 @@ final class EventWatcher: @unchecked Sendable {
             if let data = try? Data(contentsOf: file), let event = try? JSONDecoder().decode(AgentEvent.self, from: data), event.validate() { events.append(event) }
             try? FileManager.default.removeItem(at: file)
         }
+        for file in files where file.pathExtension != "json" && file.lastPathComponent.contains(".json.sb-") {
+            if let made = (try? file.resourceValues(forKeys: [.creationDateKey]))?.creationDate, Date().timeIntervalSince(made) > 3600 { try? FileManager.default.removeItem(at: file) }
+        }
         if !events.isEmpty { callback(events) }
+    }
+
+}
+
+@MainActor extension AppModel {
+    /// After 8 PM, once a day: no reviews today and a streak on the line. Anki's day ends at 4 AM.
+    func protectStreak(_ stats: AnkiService.Stats) {
+        let hour = Calendar.current.component(.hour, from: Date())
+        let today = ActivityLog.dayKey(Date())
+        guard streakReminder, hour >= 20, stats.reviewedToday == 0, stats.streak >= 3,
+              UserDefaults.standard.string(forKey: "streakNudgeDay") != today else { return }
+        UserDefaults.standard.set(today, forKey: "streakNudgeDay")
+        let cards = min(20, max(5, stats.dueReviews))
+        raise(NotchAlert(title: "Your \(stats.streak)-day streak ends at 4 AM", subtitle: "\(cards) cards keeps it alive", symbol: "flame.fill", color: Theme.attention, target: .study,
+                         actionTitle: "Open Anki", action: { [weak self] in self?.anki.openAnki() }), sound: "Tink", essential: false)
     }
 }

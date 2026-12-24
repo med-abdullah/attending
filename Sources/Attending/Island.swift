@@ -50,7 +50,9 @@ struct ShellView: View {
             shape.fill(Theme.background)
             content(for: mode)
                 .id(mode)
-                .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.22).delay(0.08)), removal: .opacity.animation(.easeIn(duration: 0.1))))
+                .transition(model.reduceMotion ? .opacity : .asymmetric(
+                    insertion: AnyTransition.opacity.combined(with: .modifier(active: SoftArrival(amount: 1), identity: SoftArrival(amount: 0))).animation(.easeOut(duration: 0.26).delay(0.05)),
+                    removal: .opacity.animation(.easeIn(duration: 0.1))))
         }
         .clipShape(shape)
         .overlay {
@@ -87,6 +89,12 @@ struct ShellView: View {
             .environment(\.notchWidth, model.notchWidth)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
+}
+
+/// A touch small and out of focus, settling into place as the island opens.
+struct SoftArrival: ViewModifier {
+    var amount: CGFloat
+    func body(content: Content) -> some View { content.scaleEffect(1 - 0.035 * amount, anchor: .top).blur(radius: 5 * amount) }
 }
 
 // MARK: - Collapsed wings
@@ -165,6 +173,7 @@ struct WingsView: View {
                 }
                 if !model.active.isEmpty {
                     Text("\(model.active.count)")
+                        .contentTransition(.numericText()).animation(.island, value: model.active.count)
                         .font(.system(size: 11, weight: .bold, design: .rounded))
                         .foregroundStyle(model.mood == .idle ? Theme.secondary : model.mood.color)
                 }
@@ -188,13 +197,14 @@ struct WingsView: View {
 struct ExpandedView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var battery: BatteryMonitor
+    @Namespace private var tabs
     init(model: AppModel) { self.model = model; battery = model.battery }
 
     var body: some View {
         VStack(spacing: 10) {
             NotchRow {
                 ForEach(Array(([Tab.home] + model.headerTabs).prefix(9).enumerated()), id: \.element) { index, tab in
-                    TabIcon(tab: tab, selected: model.selectedTab == tab || (tab == .shelf && !model.headerTabs.contains(model.selectedTab) && (model.selectedTab == .clipboard || model.selectedTab == .notes)), badge: badge(for: tab)) { select(tab) }
+                    TabIcon(tab: tab, selected: model.selectedTab == tab || (tab == .shelf && !model.headerTabs.contains(model.selectedTab) && (model.selectedTab == .clipboard || model.selectedTab == .notes)), badge: badge(for: tab), highlight: tabs) { select(tab) }
                         .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
                 }
             } trailing: {
@@ -212,7 +222,7 @@ struct ExpandedView: View {
                     .help(battery.charging ? "Charging" : battery.onAC ? "On power" : "On battery")
                 }
                 KeepAwakeButton(keepAwake: model.keepAwake)
-                TabIcon(tab: .settings, selected: model.selectedTab == .settings, badge: nil) { select(.settings) }
+                TabIcon(tab: .settings, selected: model.selectedTab == .settings, badge: nil, highlight: tabs) { select(.settings) }
             }
             if let error = model.error {
                 HStack(alignment: .top) {
@@ -245,7 +255,7 @@ struct ExpandedView: View {
         .onPreferenceChange(TabFramesKey.self) { frames in MainActor.assumeIsolated { model.tabFrames = frames } }
     }
     func select(_ tab: Tab) {
-        withAnimation(.easeOut(duration: 0.18)) { model.selectedTab = tab }
+        withAnimation(.island) { model.selectedTab = tab }
     }
     private func badge(for tab: Tab) -> Int? {
         switch tab {
@@ -271,7 +281,7 @@ struct HomeView: View {
         if spotify.showingQueue && media.track?.isSpotify == true {
             // The queue takes over the lower half of Home; its list scrolls and reorders.
             VStack(spacing: 10) {
-                if model.mediaControls { MediaCard(media: media, volume: model.volume) }
+                if model.mediaControls { MediaCard(media: media, volume: model.volume, lyrics: model.lyrics) }
                 QueueView(spotify: spotify)
             }
             .onAppear { model.homeHeight = 540 }
@@ -314,10 +324,11 @@ struct HomeView: View {
     }
     private var regularContent: some View {
         VStack(spacing: 10) {
+            WrappedBanner(model: model)
             if !model.headerTabs.contains(.agents) && (!model.claudeApprovals.isEmpty || !model.codexApprovals.isEmpty) { ApprovalInbox(model: model) }
             if model.block.running { Card(padding: 10) { BlockStrip(block: model.block) } }
             if model.liveActivities { ActivityList(center: model.activities, limit: 2) }
-            if model.mediaControls { MediaCard(media: media, volume: model.volume) }
+            if model.mediaControls { MediaCard(media: media, volume: model.volume, lyrics: model.lyrics) }
             HStack(alignment: .top, spacing: 10) {
                 VStack(spacing: 10) {
                     if model.headerTabs.contains(.agents) || !model.active.isEmpty { AgentsSummaryCard(model: model) }
@@ -822,6 +833,8 @@ struct SettingsView: View {
             group("Media") {
                 Toggle("Media controls", isOn: Binding(get: { model.mediaControls }, set: { model.setMediaControls($0) }))
                 Toggle("Live audio visualizer", isOn: $visualizer)
+                Toggle("Live lyrics", isOn: Binding(get: { model.lyrics.enabled }, set: { model.lyrics.enabled = $0 }))
+                note("Time-synced lyrics under the song when LRCLIB (a free, open lyrics database) has them. Only the song's title, artist, album and length are looked up.")
                 SpotifySetup(spotify: model.media.spotify)
                 note("Bars follow the music while something plays. macOS asks once to let Attending listen to system audio; nothing is recorded or saved.")
                 note(model.media.available ? "Works with Spotify, YouTube and other browser video, Music and podcasts." : "Now Playing is unavailable on this Mac.")
@@ -877,9 +890,12 @@ struct SettingsView: View {
                 GuideView(guide: Guides.tracker)
                 GuideView(guide: Guides.blocks)
                 GuideView(guide: Guides.anki)
+                AnkiCheck(anki: model.anki)
                 note("Tracker exam dates are read from your PBL trackers automatically. Board exams are below.")
                 LectureSettings(lectures: model.lectures, calendar: model.calendar)
                 Toggle("Weekly recap on Sunday evening", isOn: Binding(get: { model.activity.sundayRecap }, set: { model.activity.sundayRecap = $0 }))
+                Toggle("Anki streak reminder after 8 PM if you haven't reviewed yet", isOn: $model.streakReminder)
+                Toggle("Anki card on the desktop (under your windows, like a widget)", isOn: $model.ankiDesktopCard)
                 Picker("Water and stretch reminder", selection: $model.breakEvery) {
                     Text("Off").tag(0); ForEach([45, 60, 90], id: \.self) { Text("Every \($0) min").tag($0) }
                 }.frame(maxWidth: 380)
@@ -973,6 +989,7 @@ struct SettingsView: View {
                     else { Text("Not found").foregroundStyle(Theme.tertiary) }
                 }
                 if let codexMessage { note(codexMessage) }
+                AgentCheck(model: model)
                 Text("Codex and ChatGPT: \(CodexSessionWatcher.available ? "sessions detected automatically" : "not found")")
                 note("Codex sessions show up on their own, from the ChatGPT and Codex apps, the IDE extension or the CLI. Connecting Claude Code adds Attending's hooks to its settings (yours are kept, with a backup); start a new session afterward. Connecting Codex adds one approval hook to ~/.codex/hooks.json, and Codex asks you to trust it before it runs.")
             }
@@ -988,12 +1005,13 @@ struct SettingsView: View {
             }
             group("Help") {
                 HStack(spacing: 8) {
+                    PillButton(title: "Send feedback", symbol: "paperplane.fill", tint: Theme.done, prominent: true) { model.feedback.show() }
                     PillButton(title: "Report a problem", symbol: "exclamationmark.bubble") { Diagnostics.report() }
                     PillButton(title: "Copy diagnostics", symbol: "doc.on.doc") { Diagnostics.copy() }
                     PillButton(title: "Setup guide", symbol: "checklist") { model.onboarding.show(step: .setup) }
                     Spacer()
                 }
-                note("Opens a GitHub issue with your Attending and macOS versions, Mac model and which permissions are on. Nothing personal; you see it before sending.")
+                note("Send feedback goes straight to the developer from here, no account needed. Report a problem opens a GitHub issue with your Attending and macOS versions, Mac model and which permissions are on; nothing personal, and you see it before sending.")
             }
             group("Advanced") {
                 Toggle("Debug logging", isOn: $model.debugLogging)
@@ -1194,7 +1212,7 @@ struct AutoQuitSettings: View {
                 }
             }
         }
-        Text("Like Swift Quit: closing an app's last window quits it, the normal way, so unsaved work still asks first. Attending, Finder and menu bar utilities like DockDoor are never quit, and apps with windows on another desktop or minimized stay open.")
+        Text("Like Swift Quit: closing an app's last window quits it, the normal way, so unsaved work still asks first. Attending, Finder and menu bar utilities like Raycast are never quit, and apps with windows on another desktop or minimized stay open.")
             .font(.system(size: 11)).foregroundStyle(Theme.tertiary).fixedSize(horizontal: false, vertical: true)
             .onAppear { autoQuit.refreshTrust() }
     }

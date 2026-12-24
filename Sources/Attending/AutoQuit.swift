@@ -2,7 +2,7 @@ import AppKit
 import ApplicationServices
 
 /// Quits an app when you close its last window, like Swift Quit. It never quits
-/// Attending, Finder or menu bar utilities (DockDoor and the like), skips apps you exclude, and asks apps to quit the normal way,
+/// Attending, Finder or menu bar utilities (Raycast and the like), skips apps you exclude, and asks apps to quit the normal way,
 /// so anything with unsaved work still prompts.
 ///
 /// Closing windows is seen through Accessibility. Every window an app opens is tracked,
@@ -88,7 +88,7 @@ import ApplicationServices
             || isMenuBarApp(app)
     }
     private var menuBarApps: [String: Bool] = [:]
-    /// Menu bar and background utilities (DockDoor, Raycast, Rectangle…) say so in their
+    /// Menu bar and background utilities (Raycast, Rectangle, PopClip…) say so in their
     /// Info.plist. They're never quit, even while one briefly shows a settings or setup
     /// window as a regular app: closing that window isn't quitting the utility.
     private func isMenuBarApp(_ app: NSRunningApplication) -> Bool {

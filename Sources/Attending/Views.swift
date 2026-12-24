@@ -89,7 +89,7 @@ struct PreviewView: View {
                 AlertBanner(alert: alert) { model.open(alert.target) }
             } else {
                 if model.showsPreviewActivities { ActivityList(center: model.activities, limit: 2) }
-                if model.showsPreviewMedia { MediaCompact(media: media, volume: model.volume) }
+                if model.showsPreviewMedia { MediaCompact(media: media, volume: model.volume, lyrics: model.lyrics) }
                 let sessions = model.previewSessions
                 if sessions.isEmpty && !model.showsPreviewMedia && model.glanceTiles == 0 && model.glanceReading == nil && !model.block.running {
                     HStack {
@@ -183,7 +183,7 @@ struct GlanceView: View {
                     if let (tracker, summary) = sheets.primaryTracker {
                         let goal = sheets.goal(for: tracker, summary)
                         // No exam date in the sheet: just the tracker's name.
-                        let when = summary.daysLeft.map { $0 == 0 ? " · today" : " · \($0)d" } ?? ""
+                        let when = summary.examPassed ? " · done" : summary.daysLeft.map { $0 == 0 ? " · today" : " · \($0)d" } ?? ""
                         GlanceTile(symbol: "graduationcap.fill", label: "\(summary.shortName)\(when)", value: "\(Int((summary.fractionDone * 100).rounded()))%",
                                    detail: goal.map { $0.met ? "✓ today" : "\($0.done)/\($0.target)p" } ?? (summary.pagesLeft > 0 ? nil : "done"), tint: Theme.done, progress: summary.fractionDone,
                                    help: "\(summary.pagesDone) of \(summary.pagesTotal) pages read" + (goal.map { " · \($0.done) of today's \($0.target)" } ?? "")) { model.open(.study) }
@@ -380,15 +380,22 @@ struct TabIcon: View {
     let tab: Tab
     let selected: Bool
     let badge: Int?
+    /// Shared by the row, so the highlight slides from tab to tab.
+    var highlight: Namespace.ID?
     let action: () -> Void
     @State private var hovering = false
+    @ViewBuilder private var background: some View {
+        if selected {
+            if let highlight { Capsule().fill(Theme.raised).matchedGeometryEffect(id: "tab", in: highlight) } else { Capsule().fill(Theme.raised) }
+        } else { Capsule().fill(hovering ? Theme.card : .clear) }
+    }
     var body: some View {
         Button(action: action) {
             Image(systemName: tab.symbol)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(selected ? Theme.primary : hovering ? Theme.secondary : Theme.tertiary)
                 .frame(width: 28, height: 24)
-                .background(Capsule().fill(selected ? Theme.raised : hovering ? Theme.card : .clear))
+                .background(background)
                 .overlay(alignment: .topTrailing) {
                     if let badge {
                         Text("\(badge)").font(.system(size: 8, weight: .bold, design: .rounded)).foregroundStyle(.black)
@@ -399,7 +406,7 @@ struct TabIcon: View {
                 }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle(scale: 0.88))
         .onHover { hovering = $0 }
         // Report where this tab sits so the window can switch tabs on hover.
         .background(GeometryReader { geo in Color.clear.preference(key: TabFramesKey.self, value: [tab: geo.frame(in: .global)]) })
@@ -445,12 +452,15 @@ struct AgentsSummaryCard: View {
                     }
                 } else {
                     ForEach(Array(model.active.prefix(approvals > 0 ? 3 : 4))) { session in
-                        Button { model.selectedSessionID = session.id; model.selectedTab = .agents } label: { SessionRow(session: session, compact: true) }.buttonStyle(.plain)
+                        Button { model.selectedSessionID = session.id; model.selectedTab = .agents } label: { SessionRow(session: session, compact: true) }.buttonStyle(.plain).rowTransition()
                     }
                 }
             }
+            .animation(.island, value: model.active.map(\.id))
+            .animation(.island, value: approvalCount)
         }
     }
+    private var approvalCount: Int { model.claudeApprovals.count + model.codexApprovals.count }
 }
 
 struct TimerStrip: View {
@@ -472,6 +482,17 @@ struct TimerStrip: View {
 struct TimerCard: View {
     @ObservedObject var timer: FocusTimer
     var body: some View {
+        if !timer.isActive {
+            Card(padding: 10) {
+                HStack(spacing: 6) {
+                    SectionLabel(text: "Focus")
+                    Spacer(minLength: 4)
+                    ForEach([5, 15, 25, 50], id: \.self) { minutes in
+                        PillButton(title: "\(minutes)m", symbol: nil) { timer.start(minutes: Double(minutes), label: minutes <= 5 ? "Break" : "Focus") }
+                    }
+                }
+            }
+        } else {
         Card(padding: 12) {
             VStack(alignment: .leading, spacing: 8) {
                 SectionLabel(text: timer.isActive ? timer.label : "Focus timer")
@@ -491,14 +512,9 @@ struct TimerCard: View {
                         PillButton(title: "+5", symbol: nil) { timer.add(minutes: 5) }
                         PillButton(title: "Stop", symbol: nil) { timer.cancel() }
                     }
-                } else {
-                    HStack(spacing: 6) {
-                        ForEach([5, 15, 25, 50], id: \.self) { minutes in
-                            PillButton(title: "\(minutes)m", symbol: nil) { timer.start(minutes: Double(minutes), label: minutes <= 5 ? "Break" : "Focus") }
-                        }
-                    }
                 }
             }
+        }
         }
     }
 }
@@ -573,6 +589,7 @@ struct Artwork: View {
 struct MediaCompact: View {
     @ObservedObject var media: MediaController
     @ObservedObject var volume: SystemVolume
+    var lyrics: LyricsService?
     var body: some View {
         if let track = media.track {
             VStack(spacing: 6) {
@@ -595,6 +612,7 @@ struct MediaCompact: View {
                     IconButton(symbol: track.playing ? "pause.fill" : "play.fill", help: track.playing ? "Pause" : "Play", size: 34, tint: Theme.primary, filled: true) { media.toggle() }
                     IconButton(symbol: "forward.fill", help: "Next", size: 28, tint: Theme.primary) { media.next() }
                 }
+                if let lyrics { LyricsLine(lyrics: lyrics, track: track, size: 12, showNext: false).padding(.leading, 52) }
                 VolumeRow(volume: volume)
             }
         }
@@ -617,8 +635,9 @@ struct VolumeRow: View {
 struct MediaCard: View {
     @ObservedObject var media: MediaController
     @ObservedObject var volume: SystemVolume
+    var lyrics: LyricsService?
     var body: some View {
-        Card(padding: media.track == nil ? 10 : 14) {
+        Card(padding: media.track == nil ? 7 : 14) {
             if let track = media.track {
                 HStack(alignment: .center, spacing: 14) {
                     Artwork(media: media, size: 76)
@@ -634,6 +653,7 @@ struct MediaCard: View {
                                         .font(.system(size: 12)).foregroundStyle(Theme.secondary).lineLimit(1)
                                     if track.isSpotify { SmartPickBadge(spotify: media.spotify, compact: false) }
                                 }
+                                if let lyrics { LyricsLine(lyrics: lyrics, track: track, size: 13).padding(.top, 4) }
                             }
                             Spacer()
                             if track.isSpotify {
@@ -671,15 +691,15 @@ struct MediaCard: View {
                     }
                 }
             } else {
-                HStack(spacing: 10) {
-                    ZStack { Theme.raised; Image(systemName: "music.note").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.tertiary) }
-                        .frame(width: 28, height: 28).clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    Text("Nothing playing").font(.system(size: 13, weight: .semibold))
+                // Idle: one quiet line, so it doesn't take the best spot on Home.
+                HStack(spacing: 8) {
+                    Image(systemName: "music.note").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.tertiary).frame(width: 20)
+                    Text("Nothing playing").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary)
                         .help(media.available ? "Play something in Spotify, YouTube or Music to control it here." : "Media controls are unavailable on this Mac.")
                     Spacer()
-                    if media.spotifyInstalled { PillButton(title: "Spotify", symbol: "play.fill", tint: Theme.done) { media.openSpotify() } }
-                    PillButton(title: "Music", symbol: "music.note", tint: Color(red: 0.98, green: 0.36, blue: 0.43)) { media.openMusic() }
-                    PillButton(title: "YouTube", symbol: "play.rectangle.fill") { NSWorkspace.shared.open(URL(string: "https://www.youtube.com")!) }
+                    if media.spotifyInstalled { IconButton(symbol: "play.circle.fill", help: "Open Spotify", size: 22, tint: Theme.done) { media.openSpotify() } }
+                    IconButton(symbol: "music.note", help: "Open Music", size: 22, tint: Color(red: 0.98, green: 0.36, blue: 0.43)) { media.openMusic() }
+                    IconButton(symbol: "play.rectangle.fill", help: "Open YouTube", size: 22) { NSWorkspace.shared.open(URL(string: "https://www.youtube.com")!) }
                 }
             }
         }
@@ -707,15 +727,18 @@ struct AgentsView: View {
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
-                        if !model.claudeApprovals.isEmpty || !model.codexApprovals.isEmpty { ApprovalInbox(model: model) }
+                        if !model.claudeApprovals.isEmpty || !model.codexApprovals.isEmpty { ApprovalInbox(model: model).rowTransition() }
                         let sessions = showRecent ? model.recent : model.active
-                        if sessions.isEmpty { empty } else { ForEach(sessions) { SessionCard(model: model, session: $0) } }
+                        if sessions.isEmpty { empty.rowTransition() } else { ForEach(sessions) { SessionCard(model: model, session: $0).rowTransition() } }
                         if showRecent && !sessions.isEmpty {
                             Button("Clear history") { model.clearHistory() }
                                 .buttonStyle(.plain).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.tertiary)
                                 .frame(maxWidth: .infinity).padding(.top, 4)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
+                    .animation(.island, value: model.active.map(\.id))
+                    .animation(.island, value: model.claudeApprovals.map(\.id))
+                    .animation(.island, value: showRecent)
                 }.scrollIndicators(.never)
             }
         }
@@ -748,8 +771,9 @@ struct SessionCard: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(hovering ? Theme.raised : Theme.card))
             .contentShape(Rectangle())
+            .animation(.easeOut(duration: 0.12), value: hovering)
             .onHover { hovering = $0 }
-            .onTapGesture { model.draft = ""; model.selectedSessionID = session.id }
+            .onTapGesture { withAnimation(.easeOut(duration: 0.16)) { model.draft = ""; model.selectedSessionID = session.id } }
     }
 }
 
@@ -764,6 +788,7 @@ struct SessionRow: View {
                 Text(clean ? "\(session.provider.title) session" : session.title).font(.system(size: compact ? 13 : 14, weight: .semibold)).lineLimit(1)
                 (Text(session.provider.title + " · ") + Text(session.statusLabel).foregroundStyle(session.statusColor))
                     .font(.system(size: 11)).foregroundStyle(Theme.tertiary).lineLimit(1)
+                    .contentTransition(.opacity).animation(.easeOut(duration: 0.2), value: session.status)
             }
             Spacer(minLength: 4)
             TimelineView(.periodic(from: .now, by: 30)) { context in

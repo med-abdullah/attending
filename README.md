@@ -28,6 +28,7 @@ Hover the notch for a glance at your day. Click it to open everything else.
 <img src="docs/images/home.png" width="680" alt="Home: tracker, Anki, Claude usage, weather, calendar, Salah and focus timer">
 
 ### 📚 Study
+- **Med School Wrapped.** Your semester as a story, read straight from Anki and your trackers: reviews, longest streak, biggest day, pages read, the subject you missed most and a title, ending on a card to share.
 - **Boards countdown.** COMLEX, USMLE, shelf and block exams with presets, a dedicated period and days off. Count in days, weeks or study days (hours and minutes on exam day), with urgency colors and a calm mode. Your question bank's daily pace ("41 questions today"), practice exams with a score trend, milestone drop-downs, an exam-day checklist, good luck on exam morning, and a countdown card to share. Pin it to the closed notch.
 - **Question blocks.** Set a block (40 questions in 60 minutes) and the notch keeps your pace: "Q18 of 40 · 1 ahead". It follows UWorld, AMBOSS and similar pages on its own, or use <kbd>⌃</kbd><kbd>⌘</kbd><kbd>→</kbd>. Then log what you missed.
 - **Weak spots.** Your three most-missed subjects this week, and a **Quiz me** button that asks Gemini for board-style questions on them.
@@ -39,6 +40,7 @@ Hover the notch for a glance at your day. Click it to open everything else.
 - **Apple Reminders.** Today's and overdue reminders on Home; check them off or add one without opening Reminders.
 - **Anki.** Cards due, reviews done today and your streak. Start a deck's review from the notch (uses AnkiConnect).
 - **Focus timer and study sessions.** A Pomodoro timer that runs in the notch, with an optional Anki review goal, plus optional water-and-stretch reminders.
+- **Anki on your desktop.** A small card pinned under your windows: what's due, your streak, the week, and a card to flip on hover. After 8 PM, a streak reminder says how many cards keep it alive.
 - **Anki card of the day,** flipped with a click.
 - **Quick lookup** in AMBOSS, PubMed or UpToDate.
 - **Weekly recap:** focus hours, study time, pages, questions and Anki reviews, as a card to share.
@@ -56,6 +58,7 @@ Hover the notch for a glance at your day. Click it to open everything else.
 
 ### 🎵 Music
 - Now Playing for Spotify, Apple Music, YouTube and anything else playing, with a live audio visualizer in the notch.
+- Live, time-synced lyrics under the song, on Home and on hover.
 - Spotify extras (optional): like, add to a playlist, see when a song came from Smart Shuffle, and edit your Up Next queue.
 
 ### 🤖 AI and agents
@@ -145,9 +148,10 @@ To use your own bundle ID or signing identity, copy `scripts/local.env.example` 
 Attending runs entirely on your Mac. There are no accounts, no analytics and no servers.
 - **Calendar, location, camera and clipboard** stay on the device. The clipboard is kept in memory only.
 - **Tokens and secrets** (Spotify, the Sheets bridge, private calendar links) are stored in files only your user can read. Notes stay in a local text file.
+- **Live lyrics** look up only the song's title, artist, album and length on [LRCLIB](https://lrclib.net), a free lyrics database. Turn them off in Settings › Media.
 - **Canvas** tokens are stored in a file only your user can read and sent only to your school's Canvas address.
 - **Screen time** keeps only daily totals per category (studying, AI, distractions). Window titles are read in the moment to sort them and never stored.
-- **Question blocks** read only the question number ("Item 12 of 40") from the front window while a block runs. Question text is never read or kept. Missed-subject counts stay on your Mac for 90 days.
+- **Question blocks** read only the question number ("Item 12 of 40") from the front window while a block runs. Question text is never read or kept. Missed-subject counts stay on your Mac for about 13 months.
 - **Agent monitoring** records session names and status, never transcripts or tool contents.
 
 ## Development

@@ -55,6 +55,9 @@ struct NowPlaying: Equatable {
         return NSWorkspace.shared.icon(forFile: url.path)
     }
 
+    /// A sample song for screenshots; nothing plays.
+    func showDemo(_ demo: NowPlaying, artwork image: NSImage?) { track = demo; artwork = image }
+
     func start() {
         spotifyInstalled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.spotify.client") != nil
         stopping = false

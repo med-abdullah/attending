@@ -189,7 +189,7 @@ import AttendingCore
     nonisolated(unsafe) private static let isoFractional: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
     static func parseDate(_ text: String) -> Date? { isoParser.date(from: text) ?? isoFractional.date(from: text) }
     nonisolated(unsafe) private static let iso = ISO8601DateFormatter()
-    nonisolated(unsafe) private static let day: DateFormatter = { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX"); return f }()
+    private static let day: DateFormatter = { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX"); return f }()
 
     func showDemo(announcements: [Announcement], due: [Due]) { demo = true; base = URL(string: "https://canvas.example.edu"); token = "demo"; userName = "Demo"; self.announcements = announcements; self.due = due; updatedAt = Date() }
 }

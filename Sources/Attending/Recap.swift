@@ -3,7 +3,7 @@ import SwiftUI
 import AttendingCore
 
 /// A small per-day log behind the weekly recap: focus minutes, pages read and questions.
-/// Anki reviews come from Anki. Kept for about two months.
+/// Anki reviews come from Anki. Kept for about 13 months (for Med School Wrapped).
 @MainActor final class ActivityLog: ObservableObject {
     struct Week: Equatable {
         var focusMinutes = 0, pages = 0, questions = 0, reviews = 0
@@ -34,6 +34,10 @@ import AttendingCore
         days[today, default: [:]][key] = value
         save()
     }
+    /// A key's total between two day keys (inclusive).
+    func total(_ key: String, from start: String, to end: String) -> Int {
+        days.reduce(0) { $0 + ($1.key >= start && $1.key <= end ? $1.value[key] ?? 0 : 0) }
+    }
     func total(_ key: String, days count: Int = 7) -> Int {
         (0..<count).reduce(0) { sum, back in
             sum + (days[Self.dayKey(Calendar.current.date(byAdding: .day, value: -back, to: Date())!)]?[key] ?? 0)
@@ -41,11 +45,11 @@ import AttendingCore
     }
     private func save() {
         guard !demo else { return }
-        let cutoff = Self.dayKey(Date().addingTimeInterval(-60 * 86400))
+        let cutoff = Self.dayKey(Date().addingTimeInterval(-400 * 86400))
         days = days.filter { $0.key >= cutoff }
         UserDefaults.standard.set(days, forKey: "activityLog")
     }
-    static func dayKey(_ date: Date) -> String {
+    nonisolated static func dayKey(_ date: Date) -> String {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
@@ -97,6 +101,7 @@ struct WeekCard: View {
                 HStack {
                     SectionLabel(text: "This week")
                     Spacer()
+                    PillButton(title: "Wrapped", symbol: "sparkles") { model.showWrapped() }
                     if !week.isEmpty { IconButton(symbol: "square.and.arrow.up", help: "Share your week", size: 20) { model.shareWeek() } }
                 }
                 if model.screenTime.enabled {

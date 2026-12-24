@@ -55,6 +55,28 @@ struct IslandShape: Shape {
     }
 }
 
+/// Buttons give a little under the pointer and spring back.
+struct PressStyle: ButtonStyle {
+    var scale: CGFloat = 0.94
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(configuration.isPressed ? .easeOut(duration: 0.08) : .spring(response: 0.28, dampingFraction: 0.6), value: configuration.isPressed)
+    }
+}
+
+extension View {
+    /// How rows and cards come and go: they grow in from the top and fade out in place.
+    func rowTransition() -> some View {
+        transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.96, anchor: .top)), removal: .opacity.combined(with: .scale(scale: 0.98))))
+    }
+}
+extension Animation {
+    /// One curve for content that moves inside the island, matching the island's own spring.
+    static let island = Animation.spring(response: 0.34, dampingFraction: 0.86)
+}
+
 struct IconButton: View {
     let symbol: String
     var help: String = ""
@@ -73,7 +95,8 @@ struct IconButton: View {
                 .background(Circle().fill(filled || hovering ? Theme.raised : .clear))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle(scale: 0.86))
+        .animation(.easeOut(duration: 0.12), value: hovering)
         .onHover { hovering = $0 }
         .help(help)
         .accessibilityLabel(help.isEmpty ? symbol : help)
@@ -107,8 +130,10 @@ struct PillButton: View {
             .padding(.horizontal, 11).frame(height: 24)
             .foregroundStyle(prominent ? Color.black : tint)
             .background(Capsule().fill(prominent ? tint : (hovering ? Theme.raised : Theme.card)))
+            .brightness(prominent && hovering ? 0.06 : 0)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
+        .animation(.easeOut(duration: 0.12), value: hovering)
         .onHover { hovering = $0 }
     }
 }

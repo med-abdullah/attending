@@ -138,7 +138,7 @@ func XCTFail(_ message: String, file: StaticString = #file, line: UInt = #line) 
     func testCalendarFeeds() {
         let ics = """
         BEGIN:VCALENDAR\r
-        X-WR-CALNAME:LECOM OMS-II\r
+        X-WR-CALNAME:Class of 2029\r
         BEGIN:VTIMEZONE\r
         TZID:Eastern Standard Time\r
         BEGIN:STANDARD\r
@@ -177,7 +177,7 @@ func XCTFail(_ message: String, file: StaticString = #file, line: UInt = #line) 
         END:VCALENDAR
         """
         let feed = ICSCalendar.parse(ics)
-        XCTAssertEqual(feed.name, "LECOM OMS-II")
+        XCTAssertEqual(feed.name, "Class of 2029")
         XCTAssertEqual(feed.events.count, 3)
         XCTAssertEqual(feed.events.first?.title, "Cardio lecture, Dr. Smith")
         XCTAssertEqual(feed.events.first?.notes, "Join: https://zoom.us/j/123456")
@@ -312,6 +312,44 @@ func XCTFail(_ message: String, file: StaticString = #file, line: UInt = #line) 
         XCTAssertEqual(SessionNaming.folderTitle("/Users/me/Library/CloudStorage/GoogleDrive-me@example.com", home: "/Users/me"), "Google Drive")
         XCTAssertEqual(SessionNaming.folderTitle("/Users/me/Documents/Codex/2026-10-01/fix-the-build", home: "/Users/me"), "Fix the build")
         XCTAssertTrue(SessionNaming.isScratch("/private/tmp/x") && !SessionNaming.isScratch("/work"))
+        // Wrapped is about the semester that just ended until February, and Home offers it then.
+        func on(_ y: Int, _ m: Int, _ d: Int) -> Date { Calendar.current.date(from: DateComponents(year: y, month: m, day: d, hour: 20))! }
+        XCTAssertEqual([on(2026, 12, 26), on(2026, 12, 31), on(2027, 1, 1), on(2027, 1, 31), on(2027, 2, 1), on(2027, 6, 15), on(2027, 8, 10)].map { Semester.wrapping($0).name },
+                       ["Fall 2026", "Fall 2026", "Fall 2026", "Fall 2026", "Spring 2027", "Spring 2027", "Fall 2027"])
+        XCTAssertEqual([on(2026, 11, 20), on(2026, 12, 2), on(2027, 1, 20), on(2027, 2, 5), on(2027, 5, 10)].map { Semester.wrapping($0).isWrapSeason($0) }, [false, true, true, false, true])
+        // A date typed in an Eastern sheet stays that day wherever the Mac is.
+        for zone in ["America/New_York", "America/Chicago", "America/Los_Angeles", "Pacific/Honolulu"] {
+            var local = Calendar(identifier: .gregorian); local.timeZone = TimeZone(identifier: zone)!
+            let day = SheetDate.day(ISO8601DateFormatter().date(from: "2026-11-23T05:00:00Z")!, calendar: local)
+            XCTAssertEqual(local.dateComponents([.month, .day, .hour], from: day), DateComponents(month: 11, day: 23, hour: 0))
+        }
+        let afternoon = ISO8601DateFormatter().date(from: "2026-11-23T19:00:00Z")!
+        XCTAssertEqual(SheetDate.day(afternoon), afternoon)
+        // Claude transcripts: how the last turn stands, and when a busy session is really stopped.
+        func line(_ type: String, _ time: String, _ message: String, _ extra: String = "") -> String { #"{"type":"\#(type)","timestamp":"2026-12-23T15:\#(time)Z",\#(extra)"message":\#(message)}"# }
+        let prompt = line("user", "00:00.000", #"{"content":"Fix it"}"#), tool = line("assistant", "00:05.000", #"{"stop_reason":"tool_use","content":[]}"#)
+        let result = line("user", "00:09.000", #"{"content":[{"type":"tool_result"}]}"#), ended = line("assistant", "01:00.250", #"{"stop_reason":"end_turn","content":[]}"#)
+        let escaped = line("user", "00:30.000", #"{"content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}"#)
+        let junk = #"{"type":"bridge-session","x":1}"#
+        XCTAssertEqual(ClaudeTranscript.tail([prompt, tool, result, junk].joined(separator: "\n"))?.phase, .running)
+        XCTAssertEqual(ClaudeTranscript.tail([prompt, tool, result, ended, junk].joined(separator: "\n"))?.phase, .finished)
+        XCTAssertEqual(ClaudeTranscript.tail([prompt, tool, escaped, junk].joined(separator: "\n"))?.phase, .interrupted)
+        XCTAssertEqual(ClaudeTranscript.tail([prompt, tool, line("assistant", "02:00.000", #"{"stop_reason":"end_turn"}"#, #""isSidechain":true,"#)].joined(separator: "\n"))?.phase, .running)
+        XCTAssertEqual(ClaudeTranscript.tail([ended, line("user", "03:00.000", #"{"content":"<command-name>/model"}"#)].joined(separator: "\n"))?.phase, .finished)
+        XCTAssertTrue(ClaudeTranscript.tail(junk) == nil)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func stops(_ phase: ClaudeTranscript.Phase?, tailAt: Double, lastEvent: Double, now: Double, modified: Double? = nil, waiting: Bool = false) -> Bool {
+            ClaudeTranscript.shouldStop(waiting: waiting, lastEvent: start.addingTimeInterval(lastEvent), tail: phase.map { .init(phase: $0, at: start.addingTimeInterval(tailAt)) },
+                                        modified: start.addingTimeInterval(modified ?? tailAt), now: start.addingTimeInterval(now))
+        }
+        XCTAssertTrue(stops(.interrupted, tailAt: 10, lastEvent: 8, now: 12))
+        XCTAssertTrue(!stops(.interrupted, tailAt: 10, lastEvent: 30, now: 32))   // A new prompt since.
+        XCTAssertTrue(!stops(.finished, tailAt: 10, lastEvent: 9, now: 20))        // The Stop hook is probably on its way.
+        XCTAssertTrue(stops(.finished, tailAt: 10, lastEvent: 9, now: 45))
+        XCTAssertTrue(!stops(.finished, tailAt: 10, lastEvent: 60, now: 120))      // A background agent is still going.
+        XCTAssertTrue(!stops(.running, tailAt: 0, lastEvent: 0, now: 1500))        // A 25-minute build.
+        XCTAssertTrue(stops(.running, tailAt: 0, lastEvent: 0, now: 1900))
+        XCTAssertTrue(!stops(.running, tailAt: 0, lastEvent: 0, now: 7200, waiting: true))
         var state = AppState()
         let now = Date()
         state.apply(.init(provider: .codex, sessionID: "t1", projectPath: "/work/Attending", kind: .working, timestamp: now.addingTimeInterval(-2), title: "Fix the build"))

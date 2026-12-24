@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.3.0
+
+- **Med School Wrapped:** your semester as a story, read straight from Anki and your trackers: total reviews and hours by month, your longest streak and biggest day, pages read across your exams, the hour you study most, practice questions, the subject you missed most and a title for the semester. Your all-time review count gets its own slide. It ends on a 1080 × 1920 card to share (on your Shelf and clipboard, and in Pictures › Attending). Open it from the banner on Home, Study › This week, or the menu bar menu. It stays on the semester you just finished through January.
+- **Check your Anki connection:** Settings › Study › Check connection walks through Anki, your collection and AnkiConnect, and says exactly what to fix.
+- **Send feedback** from Settings › Help or the menu bar menu: a bug, an idea or a feature you want. It opens a short form on GitHub.
+- **Agents that tell the truth:** press Esc in Claude Code, quit it mid-turn or lose an event, and the notch clears within seconds instead of saying "Working" (and keeping your Mac awake). Compacting a long conversation no longer resets it, sessions already running show up right after Attending reopens, and each question alerts once, with its Answer button. Settings › Agents › Check agents tests the connection.
+- **Put finished trackers away:** once an exam's readings are done (or the exam has passed), its tab gets an X. Its pages still count in Wrapped, and + brings it back. A tracker you add now opens right away.
+- **Fix:** exam dates from your tracker stay on the right day when you travel to another time zone, and an exam that has passed says so instead of "Today".
+- **One planner, several exams:** a sheet with a tab per exam works now (each tab is named after its exam). Right-click a tracker › Show after… to line it up behind another: the day after that exam it takes over by itself. No exam date in the sheet? Set one right on the card.
+- **Trackers stay current:** readings checked off in the sheet or on your phone show up on their own.
+- **Milestone cards:** when your Anki streak hits 30, 50, 100 days (and so on), or you finish every reading for an exam, the notch offers a card to share.
+- **Smoother all over:** buttons give under the pointer, the tab highlight slides, agents and approvals glide in, numbers roll and the panel settles into focus as it opens.
+- **Live lyrics:** time-synced lyrics under the song on Home and in the hover preview, the current line bright and the next one dim, from LRCLIB (a free, open lyrics database; only the song's title, artist, album and length are looked up). Settings › Media.
+- **Streak reminder:** after 8 PM, if you haven't reviewed yet and a streak of 3+ days would break, the notch says how many cards keep it alive.
+- **Anki on your desktop:** a small card pinned under your windows, like a widget: what's due, your streak, today's count, the week, and a card to flip on hover. Drag it anywhere; double-click opens Anki. Settings › Study.
+- **Recording dot:** a pulsing red dot in the wing while any app is using your camera or microphone.
+- **Cleaner Home:** "Nothing playing" is one quiet line, the focus timer is a slim row until you start it, and the Anki card in Study leads with what's due now.
+- Focus, pages, questions and weak spots are now kept about 13 months instead of two or three, so Wrapped covers the whole semester.
+
 ## 1.2.0
 
 - **Question blocks:** set a block (40 questions in 60 minutes to start) and the notch keeps your pace: "Q18 of 40 · 1 ahead", green, amber or red. It follows UWorld, AMBOSS and similar pages by reading the question number (with Accessibility allowed); otherwise ⌃⌘→ and ⌃⌘← or the hover buttons move between questions. When it ends, log what you missed and add the questions to your bank in one step.

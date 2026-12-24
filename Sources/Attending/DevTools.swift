@@ -417,6 +417,58 @@ extension AppDelegate {
             NSApp.terminate(nil)
         }
     }
+    if let index = CommandLine.arguments.firstIndex(of: "--wrapped-assets"), index + 1 < CommandLine.arguments.count {
+        // Screens for the Wrapped video: the share card with real numbers, then the desktop Anki
+        // card, the streak reminder and live lyrics with sample data that's never saved.
+        let directory = URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)
+        Task {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            func wait(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
+            @MainActor func shoot(_ name: String) { snapshot(to: directory.appendingPathComponent("\(name).png")) }
+            @MainActor func render<V: View>(_ name: String, scale: CGFloat, _ view: V) {
+                let renderer = ImageRenderer(content: view.environment(\.colorScheme, .dark)); renderer.scale = scale
+                if let image = renderer.nsImage, let tiff = image.tiffRepresentation { try? NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent("\(name).png")) }
+            }
+            model.holdOpen = true
+            model.calendar.titleOverride = "Anatomy lab"
+            await wait(5) // trackers and calendar load first
+            /// No agents in the shots. History on disk is left alone.
+            @MainActor func quiet() { model.storageHealthy = false; model.state.sessions = [] }
+            let stats = await model.wrappedStats()
+            render("share", scale: 1, WrappedShareCard(stats: stats))
+            let day = stats.bestDay?.formatted(.dateTime.month(.wide).day()) ?? "", since = stats.since?.formatted(.dateTime.month(.wide).year()) ?? ""
+            let numbers: [String: Any] = ["allTime": stats.allTime, "since": since, "hours": stats.allTimeMinutes / 60, "reviews": stats.reviews, "streak": stats.bestStreak, "bestDay": day, "bestDayCount": stats.bestDayCount, "title": stats.title.name, "line": stats.title.line, "semester": stats.semester.name]
+            try? JSONSerialization.data(withJSONObject: numbers, options: [.prettyPrinted, .sortedKeys]).write(to: directory.appendingPathComponent("numbers.json"))
+            quiet(); model.sheets.showDemo(done: 0.62)
+            var anki = AnkiService.Stats()
+            anki.dueReviews = 214; anki.learning = 6; anki.reviewedToday = 312; anki.minutesToday = 74; anki.streak = stats.bestStreak; anki.dueTomorrow = 140
+            anki.week = [586, 641, 598, 702, 630, 575, 312]
+            anki.cardOfDay = (front: "Drug of choice for absence seizures?", back: "Ethosuximide")
+            model.anki.demoStats = anki
+            await wait(0.4)
+            render("anki-card", scale: 4, AnkiDesktopView(anki: model.anki)); render("anki-card-flipped", scale: 4, AnkiDesktopView(anki: model.anki, flipped: true))
+            model.setMode(.idle); await wait(1); quiet(); await wait(0.3); shoot("idle")
+            model.raise(NotchAlert(title: "Your \(stats.bestStreak)-day streak ends at 4 AM", subtitle: "20 cards keeps it alive", symbol: "flame.fill", color: Theme.attention, target: .study, actionTitle: "Open Anki", action: {}))
+            await wait(1.1); quiet(); await wait(0.3); shoot("alert-streak")
+            model.alert = nil; model.setMode(.idle); await wait(0.8)
+            // An invented song.
+            let cover = ImageRenderer(content: ZStack {
+                LinearGradient(colors: [Color(red: 0.45, green: 0.25, blue: 0.85), Color(red: 0.10, green: 0.55, blue: 0.60)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                Image(systemName: "moon.stars.fill").font(.system(size: 90, weight: .semibold)).foregroundStyle(.white.opacity(0.92))
+            }.frame(width: 240, height: 240)).nsImage
+            let words = ["Said I'd do ten more", "then the sun came up", "now I know every nerve", "but I forgot my lunch"]
+            for i in words.indices {
+                let track = NowPlaying(title: "One More Card", artist: "The Night Shift", album: "", duration: 184, elapsed: 60.5 + Double(i) * 3, elapsedAt: Date(), rate: 1, playing: true)
+                model.lyrics.showDemo(words.enumerated().map { .init(time: 60 + Double($0.offset) * 3, text: $0.element) }, for: track)
+                model.media.showDemo(track, artwork: cover)
+                model.setMode(.preview); await wait(i == 0 ? 1.6 : 0.6); quiet(); await wait(0.25); shoot("lyrics-glance-\(i)")
+            }
+            model.selectedTab = .home; model.setMode(.expanded); await wait(1.4); quiet(); await wait(0.3); shoot("lyrics-home")
+            model.media.showDemo(NowPlaying(title: "One More Card", artist: "The Night Shift", album: "", duration: 184, elapsed: 60.5, elapsedAt: Date(), rate: 1, playing: true), artwork: cover)
+            model.setMode(.idle); await wait(1.2); quiet(); await wait(0.3); shoot("idle-music")
+            NSApp.terminate(nil)
+        }
+    }
     if CommandLine.arguments.contains("--mission-control-check") {
         // The detection against sample window lists: a visible Dock bar, Mission Control, other apps.
         func window(_ owner: String, _ layer: Int, _ w: CGFloat, _ h: CGFloat) -> [String: Any] {
@@ -537,6 +589,166 @@ extension AppDelegate {
         }
         print(line); fflush(stdout)
         NSApp.terminate(nil)
+    }
+    if CommandLine.arguments.contains("--agents-test"), let config = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"], ProcessInfo.processInfo.environment["ATTENDING_DATA_DIR"] != nil {
+        // End to end, with scratch folders for Attending's data and Claude's transcripts: sends hook
+        // events through the bridge and edits a transcript the way Claude Code does.
+        Task {
+            func say(_ text: String) { print(text); fflush(stdout) }
+            let folder = URL(fileURLWithPath: config).appendingPathComponent("projects/-work", isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let id = "agents-test", transcript = folder.appendingPathComponent(id + ".jsonl")
+            func record(_ type: String, _ message: String) {
+                let line = "{\"type\":\"\(type)\",\"timestamp\":\"\(Date().ISO8601Format(.iso8601(timeZone: .gmt, includingFractionalSeconds: true)))\",\"message\":\(message)}\n"
+                if let handle = try? FileHandle(forWritingTo: transcript) { _ = try? handle.seekToEnd(); handle.write(Data(line.utf8)); try? handle.close() }
+                else { try? Data(line.utf8).write(to: transcript) }
+            }
+            @MainActor func hook(_ event: String, _ extra: String = "") {
+                let process = Process(), pipe = Pipe()
+                process.executableURL = ClaudeHooks.bridge; process.standardInput = pipe
+                try? process.run()
+                pipe.fileHandleForWriting.write(Data("{\"hook_event_name\":\"\(event)\",\"session_id\":\"\(id)\",\"cwd\":\"/work\"\(extra)}".utf8)); try? pipe.fileHandleForWriting.close()
+                process.waitUntilExit()
+            }
+            @MainActor func status() -> String { model.state.sessions.first { $0.externalID == id }.map { "\($0.status.rawValue)/\($0.latestActivity)" } ?? "none" }
+            @MainActor func wait(_ seconds: Double, until done: @MainActor () -> Bool) async -> Double {
+                let start = Date()
+                while !done() && Date().timeIntervalSince(start) < seconds { try? await Task.sleep(for: .milliseconds(100)) }
+                return (Date().timeIntervalSince(start) * 10).rounded() / 10
+            }
+            var alerts: [String] = []
+            let watch = model.$alert.sink { if let title = $0?.title, alerts.last != title { alerts.append(title) } }
+            try? await Task.sleep(for: .seconds(2))
+            record("user", "{\"content\":\"go\"}"); hook("UserPromptSubmit")
+            _ = await wait(3) { status().hasPrefix("working") }
+            say("PROMPT \(status()) keepAwake=\(model.keepAwake.agentsWorking)")
+            hook("SessionStart", ",\"source\":\"compact\""); try? await Task.sleep(for: .seconds(1))
+            say("COMPACTED \(status())")
+            record("assistant", "{\"stop_reason\":\"tool_use\"}"); record("user", "{\"content\":[{\"type\":\"text\",\"text\":\"[Request interrupted by user]\"}]}")
+            var took = await wait(12) { !status().hasPrefix("working") }
+            say("INTERRUPTED \(status()) after \(took)s keepAwake=\(model.keepAwake.agentsWorking)")
+            record("user", "{\"content\":\"again\"}"); hook("UserPromptSubmit"); try? await Task.sleep(for: .seconds(6))
+            say("NEXT PROMPT \(status())")
+            alerts = []
+            hook("PermissionRequest"); hook("Notification", ",\"notification_type\":\"permission_prompt\""); try? await Task.sleep(for: .seconds(2.5))
+            say("QUESTION \(status()) alerts=\(alerts)")
+            hook("PostToolUse"); record("assistant", "{\"stop_reason\":\"end_turn\"}"); hook("Stop")
+            took = await wait(3) { status().hasPrefix("completed") }
+            say("DONE \(status())")
+            for row in await model.checkAgents() { say("CHECK \(row.ok ? "ok" : "--") \(row.title)") }
+            say("LEFTOVERS \(model.state.sessions.filter { $0.externalID.hasPrefix("attending-check") }.count)")
+            watch.cancel()
+            NSApp.terminate(nil)
+        }
+    }
+    if let index = CommandLine.arguments.firstIndex(of: "--trackers-test"), index + 1 < CommandLine.arguments.count {
+        // Puts each complete tracker away and brings it back, on a copy of the saved list that's
+        // restored at the end; saves what the card looks like before and after.
+        let directory = URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let sheets = model.sheets, keys = ["sheetTrackers", "shownTracker", "shownTrackerAt"]
+        let saved = keys.map { UserDefaults.standard.object(forKey: $0) }
+        Task {
+            @MainActor func shot(_ name: String) {
+                let renderer = ImageRenderer(content: TrackersCard(sheets: sheets).frame(width: 640).padding(12).background(Theme.background).environment(\.colorScheme, .dark)); renderer.scale = 2
+                if let image = renderer.nsImage, let tiff = image.tiffRepresentation { try? NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent(name + ".png")) }
+            }
+            @MainActor func line(_ step: String) async {
+                let wrapped = await model.wrappedStats()
+                print("\(step) shown=\(sheets.shownTrackers.count) hidden=\(sheets.hiddenTrackers.count) complete=\(sheets.shownTrackers.filter(sheets.isComplete).count) wrappedPages=\(wrapped.pages) exams=\(wrapped.exams) glance=\(sheets.primary?.shortName ?? "-")"); fflush(stdout)
+            }
+            try? await Task.sleep(for: .seconds(1))
+            await line("BEFORE"); shot("before")
+            let complete = sheets.shownTrackers.filter(sheets.isComplete)
+            if let first = complete.last { sheets.setHidden(true, first); await line("ONE AWAY"); shot("one") }
+            for tracker in complete { sheets.setHidden(true, tracker) }
+            await line("ALL AWAY")
+            let reloaded = SheetTracker()
+            print("RELOADED shown=\(reloaded.shownTrackers.count) hidden=\(reloaded.hiddenTrackers.count)")
+            if let first = complete.first { _ = sheets.add(link: first.link, label: "again"); print("RE-ADDED total=\(sheets.trackers.count) picked=\(sheets.picked?.id == first.id)") }
+            // The queue: something lined up behind a passed exam takes over at the next check.
+            let waiting = sheets.queuedTrackers
+            print("QUEUE \(waiting.map { q in "\(q.label) after \(sheets.trackers.first { $0.id == q.after }?.label ?? "-")" }) shown=\(sheets.shownTrackers.map(\.label))")
+            if let next = waiting.first, let current = sheets.trackers.first(where: { $0.id == next.after }) {
+                sheets.pickedID = current.id.uuidString
+                sheets.setExamDate(Date(), for: current); print("EXAM DAY picked=\(sheets.picked?.label ?? "-") queued=\(sheets.queuedTrackers.count)")
+                sheets.setExamDate(Date().addingTimeInterval(-86_400), for: current)
+                print("DAY AFTER picked=\(sheets.picked?.label ?? "-") queued=\(sheets.queuedTrackers.count) putAway=\(sheets.hiddenTrackers.contains { $0.id == current.id })")
+            }
+            let link = "https://docs.google.com/spreadsheets/d/attendingtestattendingtest00/edit"
+            _ = sheets.add(link: link, label: "New one"); print("NEW picked=\(sheets.picked?.label ?? "-")"); fflush(stdout)
+            for (key, value) in zip(keys, saved) { UserDefaults.standard.set(value, forKey: key) }
+            UserDefaults.standard.synchronize()
+            exit(0)
+        }
+    }
+    if let index = CommandLine.arguments.firstIndex(of: "--milestone-shots"), index + 1 < CommandLine.arguments.count {
+        // The milestone cards, with sample numbers, as PNGs in the folder.
+        let directory = URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for (name, kind) in [("streak", Milestone.Kind.streak(100)), ("readings", .readings(exam: "Exam 3", pages: 803, chapters: 43))] {
+            let renderer = ImageRenderer(content: MilestoneCard(milestone: .init(kind: kind))); renderer.scale = 0.5
+            if let image = renderer.nsImage, let tiff = image.tiffRepresentation { try? NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent(name + ".png")) }
+        }
+        NSApp.terminate(nil)
+    }
+    if let index = CommandLine.arguments.firstIndex(of: "--lyrics-test"), index + 3 < CommandLine.arguments.count {
+        // --lyrics-test ARTIST TITLE SECONDS: looks the song up on LRCLIB and prints the lines around 60 s.
+        let args = CommandLine.arguments
+        let track = NowPlaying(title: args[index + 2], artist: args[index + 1], album: "", duration: Double(args[index + 3]) ?? 0, elapsed: 60, elapsedAt: Date(), rate: 1, playing: false)
+        Task {
+            await model.lyrics.load(track)
+            let at = model.lyrics.lines(at: 60)
+            print("LYRICS lines=\(model.lyrics.lines.count) at60=\(at.current ?? "-") | next=\(at.next ?? "-") parse=\(LyricsService.parse("[00:01.50]a\n[00:03.00][00:09.00]b\n[00:05]c").map(\.time) == [1.5, 3, 5, 9])"); fflush(stdout)
+            NSApp.terminate(nil)
+        }
+    }
+    if let index = CommandLine.arguments.firstIndex(of: "--downloads-shot"), index + 1 < CommandLine.arguments.count {
+        // Fetches the real download counts, prints them and renders Settings › Downloads.
+        let url = URL(fileURLWithPath: CommandLine.arguments[index + 1])
+        Task {
+            await model.downloads.refresh()
+            let d = model.downloads
+            print("DOWNLOADS failed=\(d.failed) total=\(d.installs) mac=\(d.mac) windows=\(d.windows) updates=\(d.updates) gained=\(d.gained.map { "\($0.count) \($0.since)" } ?? "none")"); fflush(stdout)
+            let view = VStack(alignment: .leading, spacing: 8) { DownloadsSection(stats: d) }.padding(16).frame(width: 440).background(Color.black).environment(\.colorScheme, .dark)
+            let renderer = ImageRenderer(content: view); renderer.scale = 2
+            if let image = renderer.cgImage { try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url) }
+            NSApp.terminate(nil)
+        }
+    }
+    if let index = CommandLine.arguments.firstIndex(of: "--anki-card-shot"), index + 1 < CommandLine.arguments.count {
+        // Renders the desktop Anki card with this Mac's real numbers into a PNG, then quits.
+        let url = URL(fileURLWithPath: CommandLine.arguments[index + 1])
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            let renderer = ImageRenderer(content: AnkiDesktopView(anki: model.anki)); renderer.scale = 2
+            if let image = renderer.nsImage, let tiff = image.tiffRepresentation { try? NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])?.write(to: url) }
+            NSApp.terminate(nil)
+        }
+    }
+    if let index = CommandLine.arguments.firstIndex(of: "--wrapped"), index + 1 < CommandLine.arguments.count {
+        // Med School Wrapped with this Mac's real data: prints the numbers, saves the share card
+        // and a frame of each slide into the folder, then quits. Nothing is saved anywhere else.
+        let directory = URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)
+        Task {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let stats = await model.wrappedStats()
+            print("WRAPPED \(stats.semester.name) reviews=\(stats.reviews) allTime=\(stats.allTime) line=\(stats.ankiTime.replacingOccurrences(of: "\n", with: " / ")) minutes=\(stats.ankiMinutes) days=\(stats.ankiDays) streak=\(stats.bestStreak) bestDay=\(stats.bestDayCount) late=\(Int(stats.lateShare * 100))% peak=\(stats.peakHour ?? -1)h/wd\(stats.peakWeekday ?? -1) months=\(stats.months) pages=\(stats.pages) chapters=\(stats.chapters) exams=\(stats.exams) questions=\(stats.questions) focus=\(stats.focusMinutes) study=\(stats.studyMinutes) nemesis=\(stats.nemesis ?? "-")/\(stats.nemesisMisses) title=\(stats.title.name)"); fflush(stdout)
+            let renderer = ImageRenderer(content: WrappedShareCard(stats: stats)); renderer.scale = 1
+            if let image = renderer.nsImage, let tiff = image.tiffRepresentation { try? NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent("share.png")) }
+            model.showWrapped()
+            for slide in 0..<WrappedView.slides(for: stats).count {
+                try? await Task.sleep(for: .seconds(slide == 0 ? 2.6 : 4.2))
+                model.wrappedWindow.snapshot(to: directory.appendingPathComponent("slide-\(slide).png"))
+            }
+            NSApp.terminate(nil)
+        }
+    }
+    if let index = CommandLine.arguments.firstIndex(of: "--wrapped-empty"), index + 1 < CommandLine.arguments.count {
+        // What a new user with nothing to wrap sees, saved as a PNG.
+        let url = URL(fileURLWithPath: CommandLine.arguments[index + 1])
+        model.wrappedWindow.show(model: model, preset: WrappedStats(semester: .wrapping()))
+        Task { try? await Task.sleep(for: .seconds(6)); model.wrappedWindow.snapshot(to: url); NSApp.terminate(nil) }
     }
     if CommandLine.arguments.contains("--whats-new") {
         // Shows What's New for this version and, with --shot PATH, saves it as a PNG and quits.
