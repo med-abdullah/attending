@@ -305,11 +305,12 @@ struct HomeView: View {
             Spacer(minLength: 0)
         }
     }
-    /// Exam week: the countdown and study cards only.
+    /// Exam week: the countdown and study cards, plus the player while there's a song.
     private var examWeekContent: some View {
         VStack(spacing: 10) {
             if model.block.running { Card(padding: 10) { BlockStrip(block: model.block) } }
             BoardsCard(exams: model.exams, onShare: model.shareExam)
+            if model.showsMedia { MediaCard(media: media, volume: model.volume, lyrics: model.lyrics) }
             HStack(alignment: .top, spacing: 10) {
                 VStack(spacing: 10) {
                     StudyTodayCard(model: model, sheets: model.sheets)
@@ -1166,7 +1167,7 @@ struct BoardsSettings: View {
             }
             Toggle("Exam week mode", isOn: $model.examWeek)
             Toggle("Turn it on automatically in the last 7 days before an exam (optional)", isOn: $model.autoExamWeek)
-            Text("Home shows only the countdown, readings, timer, Anki and Salah; the closed notch shows the countdown, and the hover preview just the exam, Anki and today's goal. Alerts that can wait (agents finishing, updates, usage) hold off, and your Focus shortcut (Automation) runs and stays on. It turns itself off after the exam; turning it off by hand keeps it off for that exam.")
+            Text("Home shows only the countdown, readings, timer, Anki, Salah and what's playing; the closed notch shows the countdown, and the hover preview just the exam, Anki, today's goal and your music. Alerts that can wait (agents finishing, updates, usage) hold off, and your Focus shortcut (Automation) runs and stays on. It turns itself off after the exam; turning it off by hand keeps it off for that exam.")
                 .font(.system(size: 11)).foregroundStyle(Theme.tertiary).fixedSize(horizontal: false, vertical: true)
             Toggle("Show the countdown in the closed notch", isOn: $exams.pinToNotch)
             Toggle("Milestone alerts (100, 60, 30, 14, 7, 3 and 1 days)", isOn: $exams.milestoneAlerts)

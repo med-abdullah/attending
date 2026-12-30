@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1
+
+- **Fix:** music controls and live lyrics stay on Home and in the hover preview during Exam week mode. They used to disappear there while the bars beside the notch kept moving.
+
 ## 1.3.0
 
 - **Med School Wrapped:** your semester as a story, read straight from Anki and your trackers: total reviews and hours by month, your longest streak and biggest day, pages read across your exams, the hour you study most, practice questions, the subject you missed most and a title for the semester. Your all-time review count gets its own slide. It ends on a 1080 × 1920 card to share (on your Shelf and clipboard, and in Pictures › Attending). Open it from the banner on Home, Study › This week, or the menu bar menu. It stays on the semester you just finished through January.

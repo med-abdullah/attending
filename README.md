@@ -33,7 +33,7 @@ Hover the notch for a glance at your day. Click it to open everything else.
 - **Question blocks.** Set a block (40 questions in 60 minutes) and the notch keeps your pace: "Q18 of 40 · 1 ahead". It follows UWorld, AMBOSS and similar pages on its own, or use <kbd>⌃</kbd><kbd>⌘</kbd><kbd>→</kbd>. Then log what you missed.
 - **Weak spots.** Your three most-missed subjects this week, and a **Quiz me** button that asks Gemini for board-style questions on them.
 - **Lecture day.** Today's classes in the Today card, checked off as they end, then tomorrow's with pre-reads from the event notes and your tracker. At 8 PM: "Tomorrow: 3 classes, 2 pre-reads".
-- **Exam week mode.** One switch (or, if you choose, automatically in the last 7 days before an exam): the notch keeps to the countdown, Anki and today's goal, alerts that can wait hold off, and your Focus mode runs. Plus a bedtime nudge the two nights before.
+- **Exam week mode.** One switch (or, if you choose, automatically in the last 7 days before an exam): the notch keeps to the countdown, Anki, today's goal and your music, alerts that can wait hold off, and your Focus mode runs. Plus a bedtime nudge the two nights before.
 - **Score tracker.** Block and shelf exam scores through the year, with the trend.
 - **Reading tracker sync.** Connect a Google Sheets reading tracker (PBL, block or course readings) and check off chapters from the notch. It shows percent done, days to the exam, and **exactly how many pages to read today**, with a notch alert when you hit the goal.
 - **Canvas.** Announcements from your current courses, what's due in the next two weeks and the Canvas calendar, with a drop-down for each new announcement.

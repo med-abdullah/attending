@@ -162,7 +162,7 @@ struct NotchAlert: Identifiable, Equatable {
     @AppStorage("autoExamWeek") var autoExamWeek = false { didSet { updateExamWeek() } }
     /// The exam that turned exam week on automatically; empty when it was turned on by hand.
     @AppStorage("examWeekAutoKey") private var examWeekAutoKey = ""
-    @AppStorage("examWeekDismissed") private var examWeekDismissed = ""
+    @AppStorage("examWeekDismissed") var examWeekDismissed = ""
     private var applyingExamWeek = false
     private var studyWatch: AnyCancellable?
     private var examWeekTimer: Timer?
@@ -938,9 +938,9 @@ struct NotchAlert: Identifiable, Equatable {
     // MARK: Layout
 
     var showsMedia: Bool { mediaControls && media.track != nil }
-    /// Exam week keeps the hover preview to the countdown, Anki and today's goal.
+    /// Exam week keeps the hover preview to the countdown, Anki, today's goal and what's playing.
     var previewSessions: [AgentSession] { examWeek ? [] : Array(active.prefix(showsPreviewMedia ? 1 : 2)) }
-    var showsPreviewMedia: Bool { showsMedia && !examWeek }
+    var showsPreviewMedia: Bool { showsMedia }
     var showsPreviewActivities: Bool { liveActivities && !examWeek }
     /// What the hover preview's glance shows: small tiles (next event, exam, Anki,
     /// Claude usage) and the next unread chapter from the exam tracker.

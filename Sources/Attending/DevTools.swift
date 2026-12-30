@@ -703,6 +703,40 @@ extension AppDelegate {
             NSApp.terminate(nil)
         }
     }
+    if let index = CommandLine.arguments.firstIndex(of: "--examweek-media"), index + 1 < CommandLine.arguments.count {
+        // Exam week with a sample song and with nothing playing, on Home and in the hover preview.
+        let directory = URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)
+        Task {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            func wait(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
+            model.holdOpen = true
+            await wait(2.5)
+            let shortcuts = (model.focusStartShortcut, model.focusEndShortcut), was = model.examWeek, dismissed = model.examWeekDismissed
+            model.focusStartShortcut = ""; model.focusEndShortcut = ""
+            let day = Calendar.current.startOfDay(for: Date())
+            model.exams.showDemo([BoardExam(kind: .block, date: day.addingTimeInterval(5 * 86400 + 8 * 3600), customName: "Cardio block")])
+            model.media.hiddenForCapture = true // Real playback can't replace the sample.
+            for examWeek in [true, false] {
+                model.examWeek = examWeek
+                for playing in [true, false] {
+                    if playing {
+                        let track = NowPlaying(title: "One More Card", artist: "The Night Shift", album: "", duration: 184, elapsed: 60.5, elapsedAt: Date(), rate: 1, playing: true, bundleID: "com.spotify.client")
+                        model.lyrics.showDemo((0..<30).map { .init(time: 60 + Double($0) * 4, text: "Sample lyric line \($0 + 1)") }, for: track)
+                        model.media.showDemo(track, artwork: nil)
+                    } else { model.media.hiddenForCapture = true }
+                    let name = "\(examWeek ? "examweek" : "normal")-\(playing ? "playing" : "quiet")"
+                    model.selectedTab = .home; model.setMode(.expanded); await wait(1.8)
+                    snapshot(to: directory.appendingPathComponent("\(name)-home.png"))
+                    model.setMode(.preview); await wait(1.4)
+                    snapshot(to: directory.appendingPathComponent("\(name)-hover.png"))
+                    print("MEDIA \(name) shows=\(model.showsMedia) hover=\(model.showsPreviewMedia) panel=\(model.panelSize)"); fflush(stdout)
+                }
+            }
+            model.examWeek = was; model.examWeekDismissed = dismissed
+            model.focusStartShortcut = shortcuts.0; model.focusEndShortcut = shortcuts.1
+            NSApp.terminate(nil)
+        }
+    }
     if let index = CommandLine.arguments.firstIndex(of: "--downloads-shot"), index + 1 < CommandLine.arguments.count {
         // Fetches the real download counts, prints them and renders Settings › Downloads.
         let url = URL(fileURLWithPath: CommandLine.arguments[index + 1])
